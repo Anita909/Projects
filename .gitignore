@@ -1,0 +1,9 @@
+*.mp4
+*.mkv
+*.webm
+*.npz
+index/
+videos/
+queries/
+__pycache__/
+.insightface/
