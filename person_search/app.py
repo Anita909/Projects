@@ -231,7 +231,14 @@ def make_clip(video_id: str, start: float, end: float, max_len: float = 60.0) ->
     return out
 
 
-TABLE_COLS = ["순위", "영상", "시작", "끝", "길이(초)", "유사도", "검출 수", "출처"]
+TABLE_COLS = ["순위", "영상", "시작", "끝", "길이(초)", "유사도", "검출 수", "구분", "출처"]
+
+# 정지 화면(스튜디오 배경 사진·그래픽) 속 얼굴 처리 방식
+STATIC_CHOICES = {
+    "빼기 (실제 출연만)": "exclude",
+    "구분만 표시": "label",
+    "판별 안 함 (예전 방식)": "off",
+}
 
 
 def _diagnosis_md(qinfo, top, threshold) -> str:
@@ -258,7 +265,8 @@ def _diagnosis_md(qinfo, top, threshold) -> str:
     return "\n\n".join(lines)
 
 
-def find_person(photo, extra_photos, threshold, max_gap, min_hits, videos, progress=gr.Progress()):
+def find_person(photo, extra_photos, threshold, max_gap, min_hits, videos, static_choice="빼기 (실제 출연만)",
+                progress=gr.Progress()):
     empty = pd.DataFrame(columns=TABLE_COLS)
     if S.index is None:
         return "먼저 ① 영상 가져오기에서 영상을 올려 주세요. (① 탭의 진행 기록에 ✅ 색인 완료가 있어야 합니다)", empty, [], None, None, []
@@ -272,13 +280,25 @@ def find_person(photo, extra_photos, threshold, max_gap, min_hits, videos, progr
         return ("사진에서 얼굴을 찾지 못했습니다. 얼굴이 크게 나온 사진으로 다시 시도해 주세요."
                 + _diagnosis_md(qinfo, [], threshold)), empty, [], None, None, []
 
-    cfg = ps.SearchConfig(threshold=float(threshold), max_gap=float(max_gap), min_hits=int(min_hits))
+    mode = STATIC_CHOICES.get(static_choice, "exclude")
+    # 항상 '구분 표시'로 검색한 뒤, 빼기 모드면 정지 화면 구간을 따로 모아 안내
+    cfg = ps.SearchConfig(threshold=float(threshold), max_gap=float(max_gap), min_hits=int(min_hits),
+                          static_mode="off" if mode == "off" else "label")
     qname = os.path.splitext(os.path.basename(paths[0]))[0]
     results = ps.search(S.index, qvec, cfg, query_name=qname)
     if videos:
         results = [r for r in results if r["video_id"] in videos]
-        for k, r in enumerate(results, 1):
-            r["rank"] = k
+    excluded = []
+    if mode == "exclude":
+        excluded = sorted([r for r in results if r["kind"] == ps.STATIC_KIND], key=lambda r: (r["video_id"], r["start_sec"]))
+        results = [r for r in results if r["kind"] != ps.STATIC_KIND]
+    for k, r in enumerate(results, 1):
+        r["rank"] = k
+    excl_md = ""
+    if excluded:
+        excl_md = (f"  \n🖼️ 정지 화면(배경 사진·그래픽) 속 얼굴 **{len(excluded)}개 구간은 뺐습니다** "
+                   f"(위치·모습이 그대로인 얼굴): " + ", ".join(f"{r['start_tc']}~{r['end_tc']}" for r in excluded[:20])
+                   + (" …" if len(excluded) > 20 else "") + "  \n다시 보려면 '정지 화면 속 얼굴'을 '구분만 표시'로 바꾸세요.")
     top = [t for t in ps.top_matches(S.index, qvec, k=30) if not videos or t["video_id"] in videos][:10]
     diag = _diagnosis_md(qinfo, top, float(threshold))
 
@@ -294,7 +314,7 @@ def find_person(photo, extra_photos, threshold, max_gap, min_hits, videos, progr
             if p:
                 gallery.append((p, f"후보 {k}: {t['video_id']} {t['tc']} (유사도 {t['score']:.2f})"))
         msg = (f"임계값 {threshold:.2f}에서 찾은 구간이 없습니다. 아래 진단 정보와 '가장 닮은 장면' 후보를 확인하세요."
-               + diag)
+               + excl_md + diag)
         return msg, empty, gallery, None, None, []
 
     csv_path = os.path.join(run_dir, f"search_{qname}_{stamp}.csv")
@@ -306,15 +326,16 @@ def find_person(photo, extra_photos, threshold, max_gap, min_hits, videos, progr
         progress((k + 1) / len(top_r), desc="대표 장면 뽑는 중")
         p = _thumb(r, qvec, run_dir)
         if p:
-            gallery.append((p, f"#{r['rank']} {r['video_id']} {r['start_tc']}~{r['end_tc']} ({r['score']:.2f})"))
+            tag = " · 정지 화면" if r.get("kind") == ps.STATIC_KIND else ""
+            gallery.append((p, f"#{r['rank']} {r['video_id']} {r['start_tc']}~{r['end_tc']} ({r['score']:.2f}){tag}"))
 
     df = pd.DataFrame([[r["rank"], r["video_id"], r["start_tc"], r["end_tc"],
                         round(r["end_sec"] - r["start_sec"], 1), round(r["score"], 3), r["n_hits"],
-                        r["source"]] for r in results], columns=TABLE_COLS)
+                        r.get("kind", ps.LIVE_KIND), r["source"]] for r in results], columns=TABLE_COLS)
     total = sum(r["end_sec"] - r["start_sec"] for r in results)
     srcs = " / ".join(sorted({r["source"] for r in results if r["source"]}))
     msg = (f"**{len(results)}개 구간** 찾음 (총 {ps.sec_to_tc(total)} 분량, 영상 {len({r['video_id'] for r in results})}개)  \n"
-           f"표의 줄을 누르면 그 구간 클립이 재생됩니다.  \n※ {srcs}" + diag)
+           f"표의 줄을 누르면 그 구간 클립이 재생됩니다.  \n※ {srcs}" + excl_md + diag)
     first = results[0]
     clip = make_clip(first["video_id"], first["start_sec"], first["end_sec"])
     return msg, df, gallery, clip, csv_path, results
@@ -332,7 +353,7 @@ def on_select(results, evt: gr.SelectData):
 # ③ 평가
 # ---------------------------------------------------------------------------
 
-def run_eval(gt_file, query_files, threshold, max_gap, min_hits):
+def run_eval(gt_file, query_files, threshold, max_gap, min_hits, static_choice="빼기 (실제 출연만)"):
     if S.index is None:
         return "먼저 영상을 가져와 주세요.", None, None
     if gt_file is None:
@@ -343,7 +364,8 @@ def run_eval(gt_file, query_files, threshold, max_gap, min_hits):
     gt = ps.load_ground_truth(gt_file if isinstance(gt_file, str) else gt_file.name)
     qe = ps.load_query_embeddings(S.app, S.query_dir)
     missing = [q for q in gt if q not in qe]
-    base = ps.SearchConfig(threshold=float(threshold), max_gap=float(max_gap), min_hits=int(min_hits))
+    base = ps.SearchConfig(threshold=float(threshold), max_gap=float(max_gap), min_hits=int(min_hits),
+                           static_mode=STATIC_CHOICES.get(static_choice, "exclude"))
     rep = ps.evaluate(S.index, qe, gt, base, k=5, verbose=False)
     s = rep["summary"]
     f = ps._fmt
@@ -360,7 +382,7 @@ def run_eval(gt_file, query_files, threshold, max_gap, min_hits):
         md += f"\n⚠️ 질의 사진이 없는 query_id: {', '.join(missing)} (파일 이름을 query_id와 같게, 예: q01.jpg)"
     sweep = []
     for th in (0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60):
-        c = ps.SearchConfig(threshold=th, max_gap=base.max_gap, min_hits=base.min_hits)
+        c = ps.SearchConfig(threshold=th, max_gap=base.max_gap, min_hits=base.min_hits, static_mode=base.static_mode)
         x = ps.evaluate(S.index, qe, gt, c, k=5, verbose=False)["summary"]
         sweep.append({"임계값": th, "top-5 정답 비율": round(x["top5_hit_rate"], 3),
                       "정밀도": round(x["precision"], 3), "재현율": round(x["recall"], 3),
@@ -411,6 +433,8 @@ def build_ui() -> gr.Blocks:
                                    label="유사도 임계값 (낮추면 더 많이 찾고 오탐↑, 올리면 정확하지만 놓침↑)")
                     gap = gr.Slider(0, 10, value=3, step=0.5, label="이 초 이하로 끊기면 한 구간으로 이어 붙임")
                     mh = gr.Slider(1, 5, value=1, step=1, label="구간으로 인정할 최소 검출 수")
+                    stat = gr.Radio(list(STATIC_CHOICES), value=list(STATIC_CHOICES)[0],
+                                    label="정지 화면 속 얼굴 (스튜디오 배경 사진·그래픽처럼 움직이지 않는 얼굴)")
                     vsel = gr.Dropdown(_video_choices(), multiselect=True,
                                        label="(선택) 특정 영상에서만 찾기 · 비우면 전체")
                     find = gr.Button("찾기", variant="primary")
@@ -434,6 +458,7 @@ def build_ui() -> gr.Blocks:
                 eth = gr.Slider(0.25, 0.7, value=0.40, step=0.01, label="임계값")
                 egap = gr.Slider(0, 10, value=3, step=0.5, label="이어붙임(초)")
                 emh = gr.Slider(1, 5, value=1, step=1, label="최소 검출 수")
+                estat = gr.Radio(list(STATIC_CHOICES), value=list(STATIC_CHOICES)[0], label="정지 화면 속 얼굴")
             ego = gr.Button("평가하기", variant="primary")
             emd = gr.Markdown()
             esweep = gr.Dataframe(label="임계값별 비교 (발표용)")
@@ -442,14 +467,14 @@ def build_ui() -> gr.Blocks:
         gr.Markdown(NOTICE_MD)
 
         go.click(ingest, [files, urls, src, fps], [log, vids, status, vsel], api_name="ingest")
-        find.click(find_person, [photo, extra, th, gap, mh, vsel],
+        find.click(find_person, [photo, extra, th, gap, mh, vsel, stat],
                    [msg, table, gallery, clip, csv_out, res_state], api_name="find")
         table.select(on_select, [res_state], [clip])
         # 페이지를 새로 열 때마다 최신 색인 상태 반영
         demo.load(lambda: (_summary_md(), indexed_table(), gr.update(choices=_video_choices())),
                   None, [status, vids, vsel])
         find.click(lambda: _summary_md(), None, status)
-        ego.click(run_eval, [gt_file, qfiles, eth, egap, emh], [emd, esweep, eper], api_name="evaluate")
+        ego.click(run_eval, [gt_file, qfiles, eth, egap, emh, estat], [emd, esweep, eper], api_name="evaluate")
     return demo
 
 

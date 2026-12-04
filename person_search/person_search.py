@@ -36,7 +36,7 @@ from typing import Iterable, Optional
 import cv2
 import numpy as np
 
-VERSION = "2026-12-02 고속판"
+VERSION = "2026-12-04 배경 얼굴 구분판"
 
 KTV_SOURCE_NOTE = "출처: KTV 나누리 (공공누리 제2유형: 출처표시·상업적 이용금지)"
 ASSEMBLY_SOURCE_NOTE = "출처: 국회 영상회의록 (국회사무처 공개)"
@@ -426,6 +426,14 @@ class SearchConfig:
     max_gap: float = 3.0      # 이 초 이하로 끊긴 건 같은 구간으로 이어 붙임 (고개 돌림·컷 보정)
     min_hits: int = 1         # 구간 안 최소 검출 수 (2로 올리면 한 장짜리 오탐이 줄어듦)
     pad: float = 0.0          # 구간 앞뒤로 덧붙일 여유(초)
+    # ── 정지 화면(배경 사진·그래픽) 속 얼굴 처리 ──
+    # 스튜디오 뒤 화면에 걸린 사진처럼 '움직이지 않는 얼굴'은 실제 출연이 아님.
+    # 같은 얼굴을 1초 간격으로 이어 보았을 때 위치가 거의 그대로이고(흔들림 ≤ static_jitter)
+    # 얼굴 벡터도 거의 같으면(연속 유사도 ≥ static_cos) 정지 화면으로 봄.
+    # 실제 사람은 앉아 있어도 고개·표정이 조금씩 바뀌어 연속 유사도 0.82~0.93, 흔들림 0.05 안팎 (KTV 영상 실측).
+    static_mode: str = "exclude"   # "exclude": 빼기 / "label": 구분만 표시 / "off": 판별 안 함
+    static_cos: float = 0.95       # 연속 프레임 얼굴 벡터 유사도 중앙값이 이 이상이면 "표정 변화 없음" (작은 얼굴은 잡음 때문에 0.96~0.97)
+    static_jitter: float = 0.02    # 얼굴 중심 이동량(얼굴 크기 대비) 중앙값이 이 이하이면 '위치 고정'
 
 
 def frame_scores(index: FaceIndex, query: np.ndarray, threshold: float):
@@ -444,6 +452,83 @@ def frame_scores(index: FaceIndex, query: np.ndarray, threshold: float):
         if key not in best or s > best[key][0]:
             best[key] = (float(s), int(i))
     return best
+
+
+LIVE_KIND = "출연"
+STATIC_KIND = "정지 화면(사진·그래픽)"
+
+
+def _box_iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def build_tracks(index: FaceIndex, sel: np.ndarray, max_gap: float = 3.0, min_iou: float = 0.3) -> list[list[int]]:
+    """찾은 얼굴들을 '같은 자리에서 이어지는 얼굴' 단위(트랙)로 묶음.
+    다음 샘플(max_gap초 이내)에서 상자가 min_iou 이상 겹치면 같은 트랙."""
+    tracks: list[list[int]] = []
+    open_by_vid: dict[int, list[list[int]]] = {}
+    for i in sorted(map(int, sel), key=lambda i: (int(index.vid[i]), float(index.t[i]))):
+        v, t, b = int(index.vid[i]), float(index.t[i]), index.bbox[i]
+        cands = open_by_vid.setdefault(v, [])
+        cands[:] = [tr for tr in cands if t - float(index.t[tr[-1]]) <= max_gap + 1e-6]   # 끊긴 트랙 닫기
+        best, best_iou = None, min_iou
+        for tr in cands:
+            j = tr[-1]
+            if float(index.t[j]) >= t:          # 같은 프레임의 다른 얼굴과는 잇지 않음
+                continue
+            iou = _box_iou(b, index.bbox[j])
+            if iou > best_iou:
+                best, best_iou = tr, iou
+        if best is None:
+            best = [i]
+            tracks.append(best)
+            cands.append(best)
+        else:
+            best.append(i)
+    return tracks
+
+
+def track_motion(index: FaceIndex, tr: list[int]) -> dict:
+    """트랙의 움직임 지표: 연속 얼굴 벡터 유사도(높을수록 표정·각도 변화 없음), 위치 흔들림(낮을수록 고정)."""
+    E, B = index.emb[tr], index.bbox[tr]
+    size = np.minimum(B[:, 2] - B[:, 0], B[:, 3] - B[:, 1]).clip(1)
+    c = (B[:, :2] + B[:, 2:]) / 2
+    if len(tr) < 2:
+        return {"n": len(tr), "still": None, "jitter": None, "box": B[0], "emb": E[0]}
+    cos = np.sum(E[:-1] * E[1:], axis=1)
+    jit = np.linalg.norm(np.diff(c, axis=0), axis=1) / size[1:]
+    mean = E.mean(0)
+    return {"n": len(tr), "still": float(np.median(cos)), "jitter": float(np.median(jit)),
+            "box": np.median(B, axis=0), "emb": mean / np.linalg.norm(mean)}
+
+
+def classify_static(index: FaceIndex, sel: np.ndarray, cfg: "SearchConfig") -> dict[int, tuple[str, dict]]:
+    """찾은 얼굴마다 '출연' / '정지 화면' 구분.
+    1) 2장 이상 이어진 트랙: 위치 고정 + 표정 변화 없음 → 정지 화면
+    2) 1장짜리: 같은 영상의 정지 화면 트랙과 같은 자리(IoU≥0.6)·같은 모습이면 정지 화면 (반복해서 걸리는 배경 사진)"""
+    out: dict[int, tuple[str, dict]] = {}
+    tracks = build_tracks(index, sel, cfg.max_gap)
+    stats = [track_motion(index, tr) for tr in tracks]
+    static_refs: dict[int, list[dict]] = {}
+    for tr, st in zip(tracks, stats):
+        is_static = (st["n"] >= 2 and st["still"] >= cfg.static_cos and st["jitter"] <= cfg.static_jitter)
+        st["kind"] = STATIC_KIND if is_static else LIVE_KIND
+        if is_static:
+            static_refs.setdefault(int(index.vid[tr[0]]), []).append(st)
+    for tr, st in zip(tracks, stats):
+        if st["n"] == 1:
+            for ref in static_refs.get(int(index.vid[tr[0]]), []):
+                if _box_iou(st["box"], ref["box"]) >= 0.6 and float(st["emb"] @ ref["emb"]) >= cfg.static_cos - 0.02:
+                    st["kind"] = STATIC_KIND
+                    st["reason"] = "정지 화면 트랙과 같은 자리"
+                    break
+        for i in tr:
+            out[i] = (st["kind"], st)
+    return out
 
 
 def merge_hits(times: np.ndarray, sims: np.ndarray, sample_period: float,
@@ -487,22 +572,42 @@ def search(index: FaceIndex, query: np.ndarray, cfg: SearchConfig = SearchConfig
     """인물 벡터로 전체 색인 검색 → 점수 높은 순 구간 목록.
     반환 형식은 텍스트 검색 조와 합치기 쉽도록 공통 열로 맞춤:
       video_id, start_sec, end_sec, start_tc, end_tc, score, modality, query, source"""
-    best = frame_scores(index, query, cfg.threshold)
-    per_vid: dict[int, list] = {}
-    for (v, t), (s, _) in best.items():
-        per_vid.setdefault(v, []).append((t, s))
+    sims = index.emb @ query.astype(np.float32)
+    sel = np.nonzero(sims >= cfg.threshold)[0]
+    if cfg.static_mode != "off" and len(sel):
+        kinds = classify_static(index, sel, cfg)
+    else:
+        kinds = {int(i): (LIVE_KIND, {}) for i in sel}
+    # (영상, 구분)별로 시각마다 가장 닮은 얼굴 하나씩 → 구간 병합
+    groups: dict[tuple[int, str], dict[float, tuple[float, int]]] = {}
+    for i in sel:
+        i = int(i)
+        key = (int(index.vid[i]), kinds[i][0])
+        t, s_ = float(index.t[i]), float(sims[i])
+        g = groups.setdefault(key, {})
+        if t not in g or s_ > g[t][0]:
+            g[t] = (s_, i)
     results = []
-    for v, items in per_vid.items():
+    for (v, kind), g in groups.items():
+        if kind == STATIC_KIND and cfg.static_mode == "exclude":
+            continue
         meta = index.videos[v]
-        arr = np.array(items, dtype=np.float64)
-        for seg in merge_hits(arr[:, 0], arr[:, 1], 1.0 / meta["sample_fps"], cfg):
+        ts = np.array(sorted(g), dtype=np.float64)
+        ss = np.array([g[t][0] for t in ts], dtype=np.float64)
+        for seg in merge_hits(ts, ss, 1.0 / meta["sample_fps"], cfg):
             if meta.get("duration_sec", 0) > seg["start_sec"]:
                 seg["end_sec"] = min(seg["end_sec"], meta["duration_sec"])
+            # 구간 안 트랙들의 움직임 지표 (판단 근거로 같이 내보냄)
+            ids = [g[t][1] for t in ts if seg["start_sec"] - 1e-6 <= t < seg["end_sec"] - 1e-6]
+            st = [kinds[i][1] for i in ids if kinds[i][1].get("still") is not None]
             results.append({
                 "video_id": meta["video_id"],
                 **seg,
                 "start_tc": sec_to_tc(seg["start_sec"], tc_style),
                 "end_tc": sec_to_tc(seg["end_sec"], tc_style),
+                "kind": kind,
+                "still": round(float(np.median([x["still"] for x in st])), 3) if st else None,
+                "jitter": round(float(np.median([x["jitter"] for x in st])), 3) if st else None,
                 "modality": "face",
                 "query": query_name,
                 "source": meta.get("source", ""),
@@ -558,7 +663,7 @@ def print_results(results: list[dict], n: int = 10):
 
 
 RESULT_FIELDS = ["rank", "query", "video_id", "start_tc", "end_tc", "start_sec", "end_sec",
-                 "score", "mean_score", "n_hits", "best_sec", "modality", "source"]
+                 "score", "mean_score", "n_hits", "best_sec", "kind", "still", "jitter", "modality", "source"]
 
 
 def save_results(results: list[dict], path: str):
@@ -724,7 +829,8 @@ def threshold_sweep(index: FaceIndex, query_embs: dict[str, np.ndarray], gt: dic
     """임계값별 비교표 (발표용). 낮추면 재현율↑ 오탐↑, 올리면 정밀도↑ 놓침↑."""
     table = []
     for th in thresholds:
-        cfg = SearchConfig(threshold=th, max_gap=base.max_gap, min_hits=base.min_hits, pad=base.pad)
+        cfg = SearchConfig(threshold=th, max_gap=base.max_gap, min_hits=base.min_hits, pad=base.pad,
+                           static_mode=base.static_mode, static_cos=base.static_cos, static_jitter=base.static_jitter)
         table.append(evaluate(index, query_embs, gt, cfg, k, verbose=False)["summary"])
     print(f"{'임계값':>6} | {'top'+str(k):>6} | {'정밀도':>6} | {'재현율':>6} | {'시작오차':>7} | {'끝오차':>7} | {'IoU':>5}")
     for s in table:
@@ -779,6 +885,9 @@ def _main():
     c.add_argument("--sweep", action="store_true")
     for p in (a, b, c):
         p.add_argument("--cpu", action="store_true")
+    for p in (b, c):
+        p.add_argument("--static", choices=["exclude", "label", "off"], default="exclude",
+                       help="정지 화면(배경 사진·그래픽) 속 얼굴: 빼기/구분 표시/판별 안 함")
     args = ap.parse_args()
     app = load_face_app(use_gpu=not args.cpu)
     if args.cmd == "index":
@@ -786,7 +895,7 @@ def _main():
     elif args.cmd == "search":
         idx = load_index(args.index)
         res = search(idx, embed_query(app, args.photo),
-                     SearchConfig(args.threshold, args.gap, args.min_hits), top_k=args.top)
+                     SearchConfig(args.threshold, args.gap, args.min_hits, static_mode=args.static), top_k=args.top)
         print_results(res, args.top)
         if args.out:
             save_results(res, args.out)
@@ -794,7 +903,7 @@ def _main():
         idx = load_index(args.index)
         qe = load_query_embeddings(app, args.queries)
         gt = load_ground_truth(args.gt)
-        cfg = SearchConfig(args.threshold, args.gap, args.min_hits)
+        cfg = SearchConfig(args.threshold, args.gap, args.min_hits, static_mode=args.static)
         evaluate(idx, qe, gt, cfg)
         if args.sweep:
             threshold_sweep(idx, qe, gt, base=cfg)
