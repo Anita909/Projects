@@ -1,0 +1,776 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                    Int              @id @default(autoincrement())
+  nickname              String           @unique
+  birthYear             Int
+  birthDate             String?
+  birthHour             Int?
+  birthMinute           Int?
+  birthCalendar         String           @default("solar")
+  birthIsLeapMonth      Boolean          @default(false)
+  /// "female" | "male" | null — optional, used only for 대운 direction
+  gender                String?
+  /// Weather location (rounded to 0.1°; only the cell ever leaves the server). Default 서울.
+  locationName          String           @default("서울")
+  locationLat           Float            @default(37.6)
+  locationLon           Float            @default(127.0)
+  /// "city" | "device"
+  locationSource        String           @default("city")
+  /// "HH:MM" KST usual leaving time, for umbrella alerts
+  outingTime            String?
+  points                Int              @default(0)
+  clovers               Int              @default(0)
+  warmth                Int              @default(0)
+  warmthLastDate        String           @default("")
+  streakShields         Int              @default(1)
+  shieldRefillWeek      String           @default("")
+  welcomeBackDate       String           @default("")
+  activePetId           Int?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  pets                  Pet[]
+  inventory             InventoryItem[]
+  pointLogs             PointLog[]
+  friendshipsInitiated  Friendship[]     @relation("FriendshipUser")
+  friendshipsReceived   Friendship[]     @relation("FriendshipFriend")
+  guestbookReceived     GuestbookEntry[] @relation("GuestbookTarget")
+  pushSubscriptions     PushSubscription[]
+  ritualDays            DailyRitualProgress[]
+  collections           CollectionEntry[]
+  gifts                 PetGift[]
+  worldCollectibles     WorldCollectible[]
+  cardMatches           CardMatch[]
+}
+
+model Friendship {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  friendId  Int
+  user      User     @relation("FriendshipUser", fields: [userId], references: [id], onDelete: Cascade)
+  friend    User     @relation("FriendshipFriend", fields: [friendId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, friendId])
+}
+
+model Pet {
+  id               Int              @id @default(autoincrement())
+  userId           Int
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track            String
+  category         String
+  name             String
+  species          String
+  formStage        Int              @default(1)
+  rarity           String           @default("common")
+  archetype        String           @default("균형 잡힌 동반자")
+  genomeJson       String
+  wearablesJson    String           @default("{\"head\":null,\"face\":null,\"back\":null}")
+  xp               Int              @default(0)
+  level            Int              @default(1)
+  bondXp           Int              @default(0)
+  bondLevel        Int              @default(1)
+  streak           Int              @default(0)
+  mood             String           @default("calm")
+  isOnDesktop      Boolean          @default(false)
+  lastProactiveAt  DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  memories         PetMemory[]
+  goalPlans        GoalPlan[]
+  tasks            Task[]
+  lifeReadings     LifeReading[]
+  room             PetRoom?
+  evolutionLogs    EvolutionLog[]
+  chatMessages     ChatMessage[]
+  guestbookEntries GuestbookEntry[]
+  mealProfile      MealProfile?
+  mealLogs         MealLog[]
+  waterLogs        WaterLog[]
+  weightLogs       WeightLog[]
+  mealSignals      MealSignal[]
+  readingBooks     ReadingBook[]
+  readingLogs      ReadingLog[]
+  lifeState        PetLifeState?
+  agendas          PetAgenda[]
+  followups        PetFollowup[]
+  activity         PetActivity?
+  diaryEntries     PetDiaryEntry[]
+  gifts            PetGift[]
+  collections      CollectionEntry[]
+  pointLogs        PointLog[]
+}
+
+model PetMemory {
+  id         Int      @id @default(autoincrement())
+  petId      Int
+  pet        Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  key        String
+  content    String
+  importance Int      @default(1)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([petId, key])
+}
+
+model GoalPlan {
+  id          Int      @id @default(autoincrement())
+  petId       Int
+  pet         Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  goalTitle   String
+  status      String   @default("draft")
+  answersJson String?
+  planJson    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  tasks       Task[]
+}
+
+model Task {
+  id             Int       @id @default(autoincrement())
+  petId          Int
+  pet            Pet       @relation(fields: [petId], references: [id], onDelete: Cascade)
+  planId         Int?
+  plan           GoalPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  title          String
+  phase          Int       @default(1)
+  dueDate        DateTime?
+  difficulty     Int       @default(1)
+  points         Int       @default(10)
+  status         String    @default("todo")
+  reflectionText String?
+  proofImagePath String?
+  completedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  pointLog       PointLog?
+}
+
+model LifeReading {
+  id              Int      @id @default(autoincrement())
+  petId           Int
+  pet             Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  kind            String
+  targetName      String?
+  targetBirthDate String?
+  targetBirthHour Int?
+  topic           String?
+  sajuJson        String
+  summaryText     String
+  rewarded        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+}
+
+model PetRoom {
+  id          Int               @id @default(autoincrement())
+  petId       Int               @unique
+  pet         Pet               @relation(fields: [petId], references: [id], onDelete: Cascade)
+  themeId     String
+  houseSkinId String            @default("skin_default")
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  furniture   PlacedFurniture[]
+  yardItems   PlacedYardItem[]
+}
+
+model PlacedYardItem {
+  id        Int      @id @default(autoincrement())
+  roomId    Int
+  room      PetRoom  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  itemId    String
+  x         Int
+  z         Int
+  rotation  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([roomId])
+}
+
+model PlacedFurniture {
+  id        Int      @id @default(autoincrement())
+  roomId    Int
+  room      PetRoom  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  itemId    String
+  x         Int
+  y         Int
+  rotation  Int      @default(0)
+  createdAt DateTime @default(now())
+}
+
+model InventoryItem {
+  id           Int      @id @default(autoincrement())
+  userId       Int
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  itemId       String
+  type         String
+  quantity     Int      @default(1)
+  starterQty   Int      @default(0)
+  purchasedQty Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, itemId])
+}
+
+model PointLog {
+  id             Int      @id @default(autoincrement())
+  userId         Int
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  petId          Int?
+  pet            Pet?     @relation(fields: [petId], references: [id], onDelete: SetNull)
+  currency       String   @default("points")
+  source         String   @default("task")
+  delta          Int
+  xpDelta        Int      @default(0)
+  bondDelta      Int      @default(0)
+  reason         String
+  taskId         Int?     @unique
+  task           Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  idempotencyKey String?  @unique
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([petId, createdAt])
+}
+
+model EvolutionLog {
+  id         Int      @id @default(autoincrement())
+  petId      Int
+  pet        Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  fromStage  Int
+  toStage    Int
+  rarity     String
+  archetype  String
+  genomeJson String
+  reason     String?
+  createdAt  DateTime @default(now())
+}
+
+model ChatMessage {
+  id          Int      @id @default(autoincrement())
+  petId       Int
+  pet         Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  role        String
+  content     String
+  factBadge   String?
+  isProactive Boolean  @default(false)
+  /// Why the pet reached out (agent reason, <=40 chars). Null for normal replies.
+  agentReason String?
+  /// "agent" (LLM decided) | "rules" (deterministic fallback). Null for normal replies.
+  agentSource String?
+  /// Rule id or trigger kind ("meal_lunch_nudge", "agenda", "followup") — the key for "이런 연락 줄이기".
+  agentIntent String?
+  /// Persisted chat card (QA P1-1/P1-2): {kind:"saju",headline,summary,fortune} | {kind:"meal_saved",slot,items,kcal?}
+  cardJson    String?
+  surfaceJson String?
+  /// Set when the user has seen this message (inbox unread = proactive && readAt null).
+  readAt      DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([petId, readAt])
+}
+
+model GuestbookEntry {
+  id             Int      @id @default(autoincrement())
+  targetUserId   Int
+  targetUser     User     @relation("GuestbookTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+  petId          Int?
+  pet            Pet?     @relation(fields: [petId], references: [id], onDelete: SetNull)
+  authorNickname String
+  content        String
+  createdAt      DateTime @default(now())
+}
+
+// ───────────── 식단 펫 (category = "meal") ─────────────
+// 날짜는 모두 서울 기준 "YYYY-MM-DD" 문자열.
+
+model MealProfile {
+  id         Int      @id @default(autoincrement())
+  petId      Int      @unique
+  pet        Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  sex        String
+  heightCm   Float
+  weightKg   Float?
+  activity   Int      @default(2)
+  mode       String   @default("balance")
+  showKcal   Boolean  @default(true)
+  allergies  String   @default("")
+  adjustKcal Int      @default(0)
+  cupMl      Int      @default(250)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+model MealLog {
+  id        Int        @id @default(autoincrement())
+  petId     Int
+  pet       Pet        @relation(fields: [petId], references: [id], onDelete: Cascade)
+  date      String
+  slot      String
+  mode      String     @default("text")
+  note      String     @default("")
+  photoPath String?
+  taskId    Int?
+  createdAt DateTime   @default(now())
+  items     MealItem[]
+
+  @@index([petId, date])
+}
+
+model MealItem {
+  id       Int     @id @default(autoincrement())
+  mealId   Int
+  meal     MealLog @relation(fields: [mealId], references: [id], onDelete: Cascade)
+  foodCode String
+  name     String
+  portion  Float
+  grams    Float
+  kcal     Float
+  carbG    Float
+  proteinG Float
+  fatG     Float
+  sugarG   Float   @default(0)
+  sodiumMg Float   @default(0)
+  sure     Boolean @default(true)
+}
+
+model WaterLog {
+  id        Int      @id @default(autoincrement())
+  petId     Int
+  pet       Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  date      String
+  ml        Int
+  source    String
+  foodCode  String?
+  createdAt DateTime @default(now())
+
+  @@index([petId, date])
+}
+
+model WeightLog {
+  id        Int      @id @default(autoincrement())
+  petId     Int
+  pet       Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  date      String
+  kg        Float
+  createdAt DateTime @default(now())
+
+  @@unique([petId, date])
+}
+
+model MealSignal {
+  id        Int      @id @default(autoincrement())
+  petId     Int
+  pet       Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  date      String
+  level     String
+  createdAt DateTime @default(now())
+
+  @@index([petId, date])
+}
+
+/// 사용자가 직접 등록한 음식 (기본 목록에 없을 때). code = "U{id}".
+/// 등록 후에는 이 사용자의 글/사진 인식 후보에 항상 들어간다.
+model CustomFood {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  name      String
+  aliases   String   @default("")
+  servingG  Int      @default(100)
+  kcal      Int
+  carbG     Float    @default(0)
+  proteinG  Float    @default(0)
+  fatG      Float    @default(0)
+  sugarG    Float    @default(0)
+  sodiumMg  Int      @default(0)
+  isDrink   Boolean  @default(false)
+  useCount  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+// ───────────── 펫 생활 엔진 (v3, lib/life) ─────────────
+
+/// 1:1 with Pet, created lazily with defaults. Dates are Asia/Seoul "YYYY-MM-DD".
+model PetLifeState {
+  id                    Int       @id @default(autoincrement())
+  petId                 Int       @unique
+  pet                   Pet       @relation(fields: [petId], references: [id], onDelete: Cascade)
+  mood                  Int       @default(70)
+  energy                Int       @default(80)
+  routineSlot           String    @default("wake")
+  locationOverride      String?
+  locationOverrideUntil DateTime?
+  lastContactAt         DateTime?
+  contactsDate          String    @default("")
+  contactsToday         Int       @default(0)
+  /// { "<dedupeKey>": ISO } - rules/agenda items already fired or considered, keyed "rule:kstDate".
+  firedRulesJson        String    @default("{}")
+  /// { tool, reason, at, source: "agent" | "rules" }
+  lastActionJson        String?
+  /// { "<intent>": untilISO } — intents the user muted ("이런 연락 줄이기"); "all" mutes every non-safety contact.
+  quietJson             String    @default("{}")
+  moodUpdatedAt         DateTime?
+  /// Reference instant for idle mood decay (advanced by whole 6 h windows).
+  decayRefAt            DateTime?
+  activityCheckedAt     DateTime?
+  updatedAt             DateTime  @updatedAt
+}
+
+/// The pet's own plan for one KST day: up to 4 intentions [{at:"HH:MM", intent, why, rule?, done}].
+model PetAgenda {
+  id        Int      @id @default(autoincrement())
+  petId     Int
+  pet       Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  date      String
+  itemsJson String
+  source    String   @default("rules")
+  revision  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([petId, date])
+}
+
+/// A follow-up the agent scheduled for itself (max 2 open per pet).
+model PetFollowup {
+  id        Int      @id @default(autoincrement())
+  petId     Int
+  pet       Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  dueAt     DateTime
+  reason    String
+  status    String   @default("open")
+  createdAt DateTime @default(now())
+
+  @@index([petId, status])
+}
+
+model PushSubscription {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+}
+
+// ───────────── 펫 생활 시뮬레이션 (v3 activity, lib/life/activity) ─────────────
+
+/// 1:1 with Pet: what the pet is doing right now + its needs (0..100, decayed lazily from needsAt).
+model PetActivity {
+  id               Int       @id @default(autoincrement())
+  petId            Int       @unique
+  pet              Pet       @relation(fields: [petId], references: [id], onDelete: Cascade)
+  kind             String    @default("daydream")
+  spot             String    @default("room:center")
+  emote            String?
+  thought          String?
+  source           String    @default("rules")
+  withPetId        Int?
+  /// host side of visit_friend (diary wording)
+  isHost           Boolean   @default(false)
+  startedAt        DateTime  @default(now())
+  endsAt           DateTime  @default(now())
+  hunger           Int       @default(70)
+  energy           Int       @default(80)
+  fun              Int       @default(60)
+  social           Int       @default(60)
+  needsAt          DateTime?
+  /// last kinds, most recent first (variety)
+  historyJson      String    @default("[]")
+  lastDecorateDate String    @default("")
+  eventsCheckedAt  DateTime?
+  updatedAt        DateTime  @updatedAt
+}
+
+/// Third-person diary of what the pet did ("콩이가 텃밭을 가꿨어"). at = when it happened.
+model PetDiaryEntry {
+  id        Int      @id @default(autoincrement())
+  petId     Int
+  pet       Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  at        DateTime
+  kind      String
+  text      String
+  createdAt DateTime @default(now())
+
+  @@unique([petId, kind, at])
+  @@index([petId, at])
+}
+
+/// Weather per 0.1° cell, shared across users (cell = "37.6,127.0"). Refreshed every 30 min.
+model WeatherCache {
+  id          Int      @id @default(autoincrement())
+  cellKey     String   @unique
+  lat         Float
+  lon         Float
+  /// { now: WeatherNowDto (without locationName), forecast: WeatherForecastDto }
+  payloadJson String
+  fetchedAt   DateTime
+  updatedAt   DateTime @updatedAt
+}
+
+// ───────────── v4 게임 시스템 (BE-2: 리추얼 · 도감 · 선물 · 월드 수집) ─────────────
+
+model DailyRitualProgress {
+  id            Int      @id @default(autoincrement())
+  userId        Int
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date          String
+  energyDone    Boolean  @default(false)
+  energyPetId   Int?
+  mealDone      Boolean  @default(false)
+  mealPetId     Int?
+  talkDone      Boolean  @default(false)
+  talkPetId     Int?
+  shielded      Boolean  @default(false)
+  weeklyClaimed Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, date])
+  @@index([userId, date])
+}
+
+model CollectionEntry {
+  id           Int      @id @default(autoincrement())
+  userId       Int
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  petId        Int?
+  pet          Pet?     @relation(fields: [petId], references: [id], onDelete: SetNull)
+  kind         String
+  itemKey      String
+  rarity       Int      @default(1)
+  count        Int      @default(1)
+  note         String?
+  discoveredAt DateTime @default(now())
+
+  @@unique([userId, kind, itemKey])
+  @@index([userId, kind])
+}
+
+model PetGift {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  petId     Int
+  pet       Pet       @relation(fields: [petId], references: [id], onDelete: Cascade)
+  kind      String
+  itemKey   String
+  name      String
+  note      String
+  foundDate String
+  foundAt   DateTime  @default(now())
+  expiresAt DateTime
+  claimed   Boolean   @default(false)
+  claimedAt DateTime?
+
+  @@index([userId, claimed, expiresAt])
+  @@index([userId, foundDate])
+}
+
+model WorldCollectible {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date        String
+  slotIndex   Int
+  itemKey     String
+  kind        String
+  name        String
+  rarity      Int       @default(1)
+  tileX       Int
+  tileZ       Int
+  collected   Boolean   @default(false)
+  collectedAt DateTime?
+
+  @@unique([userId, date, slotIndex])
+  @@index([userId, date, collected])
+}
+
+model CardMatch {
+  id               Int      @id @default(autoincrement())
+  userId           Int
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date             String
+  seed             String
+  challengerPillar String
+  ownerTotal       Int
+  challengerTotal  Int
+  outcome          String
+  resultJson       String
+  createdAt        DateTime @default(now())
+
+  @@unique([userId, date])
+  @@index([userId, createdAt])
+}
+
+// ── BE-1 ──
+// Scalar links keep this workstream independent of BE-2's existing models.
+model PetCommitment {
+  id              Int       @id @default(autoincrement())
+  petId           Int
+  userId          Int
+  title           String
+  goal            String?
+  kind            String
+  slot            String?
+  status          String    @default("proposed")
+  target          Int       @default(1)
+  progress        Int       @default(0)
+  windowStart     DateTime
+  windowEnd       DateTime
+  nextCheckAt     DateTime?
+  acceptedAt      DateTime?
+  evidence        String?
+  sourceMessageId Int?
+  sourceKey       String    @unique
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([petId, status, windowEnd])
+}
+
+model AgentEvent {
+  id               Int       @id @default(autoincrement())
+  userId           Int
+  petId            Int
+  messageId        Int?      @unique
+  dedupeKey        String    @unique
+  kind             String    @default("decision")
+  at               DateTime
+  intent           String
+  reason           String
+  source           String
+  evidenceJson     String    @default("[]")
+  policyChecksJson String    @default("[]")
+  result           String
+  nextCheckAt      DateTime?
+  commitmentId     Int?
+  payloadJson      String?
+  createdAt        DateTime  @default(now())
+
+  @@index([petId, at])
+}
+
+model AgentOutbox {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  petId       Int
+  key         String    @unique
+  kind        String
+  payloadJson String
+  deliveredAt DateTime?
+  attempts    Int       @default(0)
+  lastError   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([deliveredAt, id])
+}
+
+model PetAgentPreferences {
+  petId          Int      @id
+  userId         Int
+  autonomyLevel  String   @default("balanced")
+  quietStartHour Int      @default(23)
+  quietEndHour   Int      @default(7)
+  mutedJson      String   @default("{}")
+  updatedAt      DateTime @updatedAt
+}
+
+model PetMemoryDetail {
+  memoryId      Int      @id
+  petId         Int
+  kind          String   @default("fact")
+  source        String   @default("pet")
+  sourceEventId Int?
+  updatedAt     DateTime @updatedAt
+
+  @@index([petId, kind])
+}
+
+// One concrete favour, not a social graph. The event log records every transition.
+model PetSocialPlan {
+  id              Int       @id @default(autoincrement())
+  userId          Int
+  requesterId     Int
+  helperId        Int
+  commitmentId    Int
+  date            String
+  key             String    @unique
+  kind            String
+  status          String
+  baselineProgress Int      @default(0)
+  startedAt       DateTime
+  endsAt          DateTime
+  favourAt        DateTime?
+  thanksAt        DateTime?
+  thanksStartedAt DateTime?
+
+  @@index([userId, status])
+  @@index([requesterId, startedAt])
+  @@index([helperId, startedAt])
+}
+
+/// 독서 펫: 읽는 책 (제목·전체 쪽수·현재 쪽·목표일). 완독하면 finishedAt이 채워지고 책장에 꽂힌다.
+model ReadingBook {
+  id           Int          @id @default(autoincrement())
+  petId        Int
+  pet          Pet          @relation(fields: [petId], references: [id], onDelete: Cascade)
+  title        String
+  totalPages   Int
+  currentPage  Int          @default(0)
+  startDate    String
+  targetDate   String
+  reminderTime String       @default("21:00")
+  finishedAt   DateTime?
+  /// 완독 후 사용자가 직접 "책장에 꽂기"를 누른 시각. null이면 꽂기를 기다리는 책.
+  shelvedAt    DateTime?
+  createdAt    DateTime     @default(now())
+  logs         ReadingLog[]
+
+  @@index([petId])
+}
+
+/// 독서 펫: 하루 기록 1건 (감상 요약 / 페이지 사진 / 완료 버튼). 퀴즈는 사진 기록에 붙는다.
+model ReadingLog {
+  id           Int         @id @default(autoincrement())
+  petId        Int
+  pet          Pet         @relation(fields: [petId], references: [id], onDelete: Cascade)
+  bookId       Int
+  book         ReadingBook @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  date         String
+  method       String
+  fromPage     Int
+  toPage       Int
+  summary      String      @default("")
+  summaryKey   String?
+  quote        String      @default("")
+  photoPath    String?
+  photoHash    String?
+  pageText     String      @default("")
+  verdict      String      @default("ok")
+  feedback     String      @default("")
+  source       String      @default("template")
+  taskId       Int?
+  quizJson     String?
+  quizSolved   Boolean     @default(false)
+  quizTried    Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+
+  @@index([petId, date])
+  @@index([petId, photoHash])
+  @@index([petId, summaryKey])
+}

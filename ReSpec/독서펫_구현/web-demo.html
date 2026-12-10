@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>독서 펫 체험판</title>
+<meta name="claude:search" content="ReSpec 독서 펫을 웹에서 체험하는 페이지. 안경 쓴 토끼 주민이 사는 서재에서 토끼를 누르면 메뉴가 열리고, 책을 등록하면 하루 분량을 정해 주며, 감상 요약이나 페이지 사진으로 인증하고, 다 읽은 책을 직접 책장에 꽂을 수 있다. 다마고치풍 도트 펫 방 화면.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 아기자기하고 차분한 책벌레 토끼의 서재.
+   IDEA: 팀 프로토타입의 펫방처럼, 방 안의 토끼를 눌러야 기능이 열린다.
+   PICTURE: 창문, 책장, 책상이 있는 도트풍 서재와 그 한가운데 안경 쓴 토끼.
+   COLOUR and TYPE: 호두나무 갈색 방, 종이색 패널, 초록 책 표지를 강조색으로. Gowun Batang 제목 + Noto Sans KR 본문.
+   LAYOUT: 방 장면이 화면의 주인공, 기능은 토끼 주변 링 메뉴에서 여는 아래쪽 시트. */
+:root{color-scheme:light dark;--bg:light-dark(#efe6d8,#17130f);--paper:light-dark(#fffaf2,#2a231d);--paper2:light-dark(#f3ead9,#352c24);--ink:light-dark(#2b2118,#f3e9dc);--muted:light-dark(#7d6a58,#bba893);--accent:light-dark(#2f7a5a,#7fd1a8);--green:#3f8f74;--warm:light-dark(#b5651d,#f0a35c);--line:light-dark(#e6d7c0,#4a3d31);--bad:light-dark(#b2402f,#ff9a87);--wall:light-dark(#e9d3b4,#3a2e25);--wall2:light-dark(#dfc39c,#33281f);--floor:light-dark(#b98457,#5a3d27)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Gowun Batang",serif;margin:0;line-height:1.15}
+.top{max-width:980px;margin:0 auto;padding:18px 16px 8px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-end;justify-content:space-between}
+.top h1{font-size:clamp(26px,5vw,36px)}.note{font-size:13px;color:var(--muted);margin:2px 0 0}
+.hud{display:flex;gap:8px;flex-wrap:wrap}.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;background:var(--paper);border:1px solid var(--line);font-size:14px;white-space:nowrap}.chip b{color:var(--warm)}
+.ghost{min-height:40px;padding:0 14px;border-radius:12px;border:1.5px solid var(--line);background:transparent;color:var(--muted);font:600 14px "Noto Sans KR",sans-serif;cursor:pointer}
+main{max-width:980px;margin:0 auto;padding:0 16px 32px}
+/* 방 */
+.room{position:relative;height:clamp(440px,68vh,600px);border-radius:26px;overflow:hidden;background:linear-gradient(var(--wall) 0 64%,var(--floor) 64%);box-shadow:0 2px 0 var(--line),inset 0 -6px 0 rgba(0,0,0,.08)}
+.room::before{content:"";position:absolute;left:0;right:0;top:0;height:64%;background:repeating-linear-gradient(90deg,transparent 0 46px,var(--wall2) 46px 48px)}
+.room::after{content:"";position:absolute;left:0;right:0;top:64%;bottom:0;background:repeating-linear-gradient(0deg,transparent 0 26px,rgba(0,0,0,.08) 26px 28px)}
+.window{position:absolute;right:7%;top:9%;width:clamp(90px,17%,150px);aspect-ratio:1/1.1;border:8px solid #8b5e3a;border-radius:8px;background:linear-gradient(light-dark(#9fd3f0,#1d2f52),light-dark(#d9f0fb,#3a4f7a));z-index:1}
+.window::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent 46%,#8b5e3a 46% 54%,transparent 54%),linear-gradient(transparent 46%,#8b5e3a 46% 54%,transparent 54%)}
+.desk{position:absolute;right:6%;top:50%;width:clamp(120px,22%,190px);height:18%;z-index:2}
+.desk i{position:absolute;left:0;right:0;top:0;height:22%;background:#8b5e3a;border-radius:4px;box-shadow:inset 0 3px 0 #a87648}
+.desk i::before,.desk i::after{content:"";position:absolute;top:100%;width:10px;height:260%;background:#6e4a2d}.desk i::before{left:8%}.desk i::after{right:8%}
+.lamp{position:absolute;right:14%;bottom:100%;width:26px;height:40px}.lamp::before{content:"";position:absolute;left:0;top:0;width:26px;height:16px;background:#e9b44c;border-radius:12px 12px 2px 2px}.lamp::after{content:"";position:absolute;left:11px;top:16px;width:4px;height:24px;background:#5a3b22}
+.rug{position:absolute;left:50%;transform:translateX(-50%);bottom:7%;width:44%;height:13%;border-radius:50%;background:radial-gradient(light-dark(#cfe5d6,#2c4a3b) 0 55%,light-dark(#9cc8ad,#23392e) 55% 70%,transparent 71%);z-index:1}
+/* 책장 (방 안) */
+.case{position:absolute;left:5%;top:12%;width:clamp(150px,30%,270px);height:56%;background:#7a4f2e;border-radius:8px 8px 4px 4px;padding:10px 10px 0;display:grid;grid-template-rows:repeat(3,1fr);gap:8px;box-shadow:inset 0 0 0 4px #6a4328,0 6px 0 rgba(0,0,0,.15);z-index:2;cursor:pointer;border:0;font:inherit;text-align:left}
+.case:focus-visible{outline:3px solid var(--warm);outline-offset:3px}
+.shelfrow{display:flex;align-items:flex-end;gap:3px;padding:0 4px;border-bottom:7px solid #9a6a42;background:#5e3c22;border-radius:3px 3px 0 0;overflow:hidden}
+.sp{flex:none;width:clamp(13px,2.3vw,20px);border-radius:2px 2px 0 0;box-shadow:inset -2px 0 0 rgba(0,0,0,.22),inset 0 4px 0 rgba(255,255,255,.18);display:flex;justify-content:center;overflow:hidden}
+.sp em{writing-mode:vertical-rl;font-style:normal;font-size:9px;font-weight:700;color:#fff;white-space:nowrap;margin-top:4px;opacity:.95}
+.sp.new{animation:drop .6s cubic-bezier(.3,1.4,.5,1)}
+.slot{flex:none;width:clamp(13px,2.3vw,20px);height:20%;border:1.5px dashed rgba(255,255,255,.35);border-bottom:0;border-radius:2px 2px 0 0}
+.slot.glow{height:72%;border-color:#ffd27a;animation:pulse 1s infinite alternate}
+@keyframes drop{from{transform:translateY(-60px) rotate(-12deg);opacity:0}}
+@keyframes pulse{to{background:rgba(255,210,122,.25)}}
+/* 토끼 */
+.pet{position:absolute;left:50%;bottom:11%;transform:translateX(-50%);z-index:4;border:0;background:transparent;padding:0;cursor:pointer;display:grid;justify-items:center}
+.pet img{width:calc(var(--px,6px)*24);image-rendering:pixelated;display:block;animation:bob 1.6s steps(2) infinite;filter:drop-shadow(0 6px 0 rgba(0,0,0,.12))}
+.pet:focus-visible{outline:3px solid var(--warm);outline-offset:6px;border-radius:16px}
+.pet .name{margin-top:6px;padding:2px 10px;border-radius:99px;background:rgba(255,250,242,.92);color:#5a3b22;font-size:13px;font-weight:800}
+.pet .tap{position:absolute;top:38%;right:-46px;background:#ffd27a;color:#5a3b22;font-size:12px;font-weight:800;padding:2px 8px;border-radius:99px;animation:pulse2 1.2s infinite alternate}
+@keyframes pulse2{to{transform:translateY(-4px)}}
+@keyframes bob{50%{transform:translateY(-3px)}}
+.bubble{position:absolute;left:50%;bottom:calc(11% + var(--px,6px)*44 + 34px);transform:translateX(-50%);max-width:min(78%,360px);background:var(--paper);color:var(--ink);border:2px solid #5a3b22;border-radius:16px;padding:10px 14px;font-size:15px;z-index:5;box-shadow:0 4px 0 rgba(0,0,0,.12)}
+.bubble::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);border:9px solid transparent;border-top-color:#5a3b22}
+.carry{position:absolute;left:calc(50% + var(--px,6px)*14);bottom:12%;z-index:5;width:28px;height:36px;border-radius:3px 6px 6px 3px;box-shadow:inset 4px 0 0 rgba(0,0,0,.25);animation:pulse2 .8s infinite alternate}
+/* 링 메뉴 */
+.ring{position:absolute;inset:0;z-index:6;display:none}.ring.on{display:block}
+.ring .scrim{position:absolute;inset:0;background:rgba(30,20,10,.28);border:0;width:100%;cursor:default}
+.rbtn{position:absolute;width:74px;min-height:74px;border-radius:50%;border:3px solid #fff;background:var(--paper);color:var(--ink);font:800 13px/1.2 "Noto Sans KR",sans-serif;cursor:pointer;box-shadow:0 4px 0 rgba(0,0,0,.18);display:grid;place-items:center;padding:6px;transform:translate(-50%,50%) scale(.4);opacity:0;transition:transform .22s cubic-bezier(.3,1.5,.5,1),opacity .15s}
+.ring.on .rbtn{transform:translate(-50%,50%) scale(1);opacity:1}
+.rbtn.primary{background:var(--green);color:#fff}
+.rbtn .ico{font-size:20px;line-height:1;display:block;margin-bottom:2px}
+.rbtn .dot{position:absolute;top:2px;right:2px;width:14px;height:14px;border-radius:50%;background:#e2674f;border:2px solid #fff}
+.rbtn:focus-visible{outline:3px solid var(--warm)}
+/* 시트 */
+.sheet{position:fixed;inset:0;z-index:20;display:none}.sheet.on{display:block}
+.sheet .scrim{position:absolute;inset:0;background:rgba(20,14,8,.45);border:0;width:100%}
+.panel{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(560px,100%);max-height:88vh;overflow:auto;background:var(--bg);border-radius:24px 24px 0 0;padding:10px 16px 28px;animation:up .25s ease-out}
+@keyframes up{from{transform:translate(-50%,40px);opacity:0}}
+.grab{width:44px;height:5px;border-radius:9px;background:var(--line);margin:0 auto 10px}
+.phead{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}.phead h2{font-size:22px}
+.x{width:44px;height:44px;border-radius:50%;border:0;background:var(--paper2);color:var(--ink);font-size:20px;cursor:pointer}
+.col{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.card h3{font-size:17px}
+.bookhead{display:flex;gap:12px;align-items:center}
+.cover{width:44px;height:58px;border-radius:5px 9px 9px 5px;display:grid;place-items:center;color:#fff;font:800 19px "Gowun Batang",serif;box-shadow:inset 5px 0 0 rgba(0,0,0,.2);flex:none}
+.bi{flex:1}.bi b{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bi span{font-size:13px;color:var(--muted)}
+.bar{height:12px;border-radius:99px;background:var(--paper2);overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#c98b58,#e9b277);border-radius:99px;transition:width .5s}
+.line{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:14px}
+.badge{padding:3px 10px;border-radius:99px;font-weight:700;font-size:12px}.easy{background:#e3f3e4;color:#2f7a3a}.normal{background:#fff1d9;color:#a3660f}.hard{background:#fde3df;color:#b2402f}
+.pts{margin-left:auto;font-weight:800;color:var(--warm);white-space:nowrap}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border-radius:14px;background:var(--paper2)}
+.tabs button{min-height:44px;border:0;border-radius:11px;background:transparent;color:var(--muted);font:600 14px "Noto Sans KR",sans-serif;cursor:pointer}
+.tabs button[aria-selected=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+label.f{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;color:var(--muted)}
+input,textarea{width:100%;font:16px "Noto Sans KR",sans-serif;color:var(--ink);background:var(--paper2);border:1.5px solid transparent;border-radius:14px;padding:12px 14px;min-height:48px}
+input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--warm);outline-offset:2px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.help{font-size:13px;color:var(--muted);margin:0}
+.btn{min-height:48px;border:0;border-radius:14px;padding:0 18px;font:700 16px "Noto Sans KR",sans-serif;cursor:pointer;background:var(--accent);color:light-dark(#fff,#10251a)}
+.btn:disabled{opacity:.45;cursor:default}
+.acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.photo{display:flex;gap:10px;flex-wrap:wrap}.photo>*{flex:1;min-height:52px;border-style:dashed;display:grid;place-items:center}
+.thumb{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--muted)}.thumb img{width:48px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
+.reply{flex-direction:row;align-items:flex-start;gap:10px}.reply img{width:36px;image-rendering:pixelated;flex:none}.reply p{margin:0}
+.reply.good{border-color:#9fd1ac;background:light-dark(#f1f9f2,#1f2d24)}.reply.retry{border-color:#f0c9a8;background:light-dark(#fff6ee,#33261c)}
+.choices{display:flex;flex-direction:column;gap:8px}
+.choices button{min-height:48px;text-align:left;padding:0 14px;border-radius:14px;border:1.5px solid var(--line);background:var(--paper);color:var(--ink);font:600 15px "Noto Sans KR",sans-serif;cursor:pointer}
+.choices button.ok{border-color:#4c9a5b;background:light-dark(#e8f5ea,#1f3a26)}.choices button.no{border-color:var(--bad)}
+.good-t{color:var(--accent);font-weight:700;margin:0}.bad-t{color:var(--bad);font-weight:700;margin:0}
+.bigshelf{background:#7a4f2e;border-radius:12px;padding:10px 10px 0;display:grid;gap:8px;box-shadow:inset 0 0 0 4px #6a4328}
+.bigshelf .shelfrow{height:118px}.bigshelf .sp{width:26px}.bigshelf .sp em{font-size:11px}.bigshelf .slot{width:26px}
+.pending{flex-direction:row;align-items:center;gap:12px;border:2px dashed #e0a96b;background:light-dark(#fff7ea,#33281c)}
+.pending .cover{animation:pulse2 .8s infinite alternate}
+.fly{position:fixed;z-index:40;width:40px;height:54px;border-radius:4px 8px 8px 4px;box-shadow:inset 4px 0 0 rgba(0,0,0,.25);transition:all .7s cubic-bezier(.5,-0.2,.4,1.2);pointer-events:none}
+.quotes,.logs,.chat{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.quotes li{padding:10px 12px;border-left:3px solid #c98b58;background:var(--paper2);border-radius:0 12px 12px 0;font-size:14px}
+.logs li{display:flex;gap:10px;font-size:14px}.logs .d{flex:none;width:44px;color:var(--muted);font-size:12px;padding-top:2px}.logs small{display:block;color:var(--muted)}
+.chat li{max-width:85%;padding:9px 13px;border-radius:16px;font-size:15px}.chat .me{align-self:flex-end;background:var(--green);color:#fff;border-bottom-right-radius:4px}.chat .pet{align-self:flex-start;background:var(--paper);border:1px solid var(--line);border-bottom-left-radius:4px}
+.send{display:flex;gap:8px}.send input{flex:1}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;z-index:50}.toast.on{opacity:1}
+@media(max-width:600px){.room{height:520px}.case{width:44%;top:10%;height:48%}.window{width:26%;top:8%}.desk{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div><h1>독서 펫 체험판</h1><p class="note">웹 체험판이에요. 로컬 LLM 대신 규칙으로 만든 대체 응답을 쓰고, 기록은 이 브라우저에만 남아요.</p></div>
+  <div class="hud"><span class="chip">포인트 <b id="pts">0</b></span><span class="chip" id="dayChip"></span><button class="ghost" id="nextDay" type="button">하루 넘기기</button><button class="ghost" id="reset" type="button">처음부터</button></div>
+</header>
+<main>
+  <section class="room" id="room" aria-label="토끼 책콩의 서재">
+    <div class="window"></div>
+    <button class="case" type="button" id="case" aria-label="책장 열기"></button>
+    <div class="desk"><i></i><span class="lamp"></span></div>
+    <div class="rug"></div>
+    <div class="bubble" id="bubble" aria-live="polite"></div>
+    <div id="carry"></div>
+    <button class="pet" id="pet" type="button" aria-label="책콩 누르기: 메뉴 열기" aria-expanded="false"><span class="tap" id="tap">눌러 봐</span><img id="petImg" alt="안경 쓰고 책을 안은 토끼 책콩"><span class="name">책콩</span></button>
+    <div class="ring" id="ring"><button class="scrim" type="button" aria-label="메뉴 닫기" data-a="closeRing"></button><div id="rbtns"></div></div>
+  </section>
+</main>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><button class="scrim" type="button" aria-label="닫기" data-a="closeSheet"></button><div class="panel"><div class="grab"></div><div class="phead"><h2 id="sheetTitle"></h2><button class="x" type="button" data-a="closeSheet" aria-label="닫기">✕</button></div><div class="col" id="sheetBody"></div></div></div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+{
+const SP={"form1": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABYAAAAjCAYAAACQA/olAAACSElEQVR4nMWWP2gUQRTGfxsCEjhbSZpUlhYSJMWaKgQ5okiK84rjihBSWRzHNR4WYUkhayNLCqtDggSLmMIiQpBgpSlEgkhIIRJkG5crwrEJl0sKxyKZucnu7N5e1PjBwvz53jdv3sybfWBApVgXlWJdmOYuwlPkdtgReztBqlEv3kCm1S6Ayxce8b9TXahi2malWBduw8H68Lk/4TQDkwOZhf8GUoWTvIHeu7pcj8XErcwCP0evG8cHkwweLa+rtulmyPnqQjW7cH3ewW04DF29osaODo5jvMBv4S16Sb51IdNURzvspH57O0F6+kdFewlmEv8T0SRxdStkPI8OjinkyxTy5Z6hS+Xp3k7bBTFtF0QzPBHN8ET1o94l8XSv1a2Qp7688Uot+vbja+7efmD0ysTTYbxuM/YkAG+23gOwtrESC4GJp+OfpfTg0qprAcJtOADM5kvKg9l8KdEwiecteiytupYFpwf4dMYGQNy7o7aqh8Baf6fmJXRe4LcY+foJgKHSfUuR5O0wffaNCWM7LUG6ynQfGxkWHVP2FACbW5tqLPBbavsAZ2GNC+vi27kgJh7F2OGwauuikPJsjh0O8+zFw0TR2tzz1EXPCcu/L5xuszbn8at8M2Y0sPIFnWd6Ov9/wfLkWjy7+haWp63jcXMyE0/iXIxlFsr+j/Eco2dt/5tWCoznqM87ye5GhXVs5wLYhf1dc22xn4OXNbe/f1477AhZ+0azS8+ytFLWmCBuw4llVRRRTjRBYsJSXO9HjXrNA/wGqmhayKGkBHAAAAAASUVORK5CYII=", "form2": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAApCAYAAAAvUenwAAACsUlEQVR4nK1XPWjbQBT+VAJJwIFOxl1MhpKpU4YOaYfSIQTqoUPrIYTiIUMHY44uER6E8GDUTXj2EErpkLaQwYWQIXRIO4SSyWQIxhQvFR5CcI3rLr0O9qny6d3p1PgDgX7efd+7d+893QEKVIo2V31LgwUVOXMYAPDGgWeZEEUd0o6pFG0+Gox5tx1w01noxtyiBiyvLCKXvw3msMRQVYo295qu8jspAADW6Te924ZQCpgg6r3KIa3AnV7HKEy62ZICv37+1vEBoGPv1/xYBt0oREDyWt1YQOBH/u78BER4ot5T4QGISp4a8delgrGgyntSQAU5k+xdF8IJlfdagb39VnjvNV0sryzGsmtv1010LCYgPBWkOog0DXrXAMABw0YXxWgwNrq67UDfIGVyU2IjkXmQq0TCOhDxNmkTaWCJopGz5NnWDgDgw9FbLQFlN110+DX/XxYJcjFg/+jd9HmbFDK1I+tADAKAT1/e48mD5yFhkp0MZaE93XgMADj8eqKdgWwnY27dVIUF0dyiP4/S1nboUWkaWwqUXXSBGweeNRMiq3WMj+UX4IVNctGs1jEAgBc2w/eynbCJQRSb6tq495C8/692oRNJSx7rfMLgPBMoIh/Hm1ce/JoPIN5NydZaKdr8PBPgc6OWSP6o4mB9mCPJSYHoFL/fzyC/Rv8Oe5cdAMDq2XDmvSwyk0XRvU7Qu4Zf8/FnTe396tkQsr2MVIVWz9LVqgMpIIqFIqdEKHuBVGtQz56g2p/0HtM1IGfgNV0yTXdO8+hddkJyYJLOzGGYnohiUG68kAGuLjq4uugQw+Iw3tkJrA9z0J1cBlUbo5d2SG6MaLuQW4doB912wIMyC1uD7kyn3Toyh8FW7N6q2YnnzGHpskjMQn4XjW9QZrzeX0I1O0a9v0TaCPwFIJ3dWeEeplAAAAAASUVORK5CYII=", "form3": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABoAAAAtCAYAAACwNXvbAAACxElEQVR4nLWXMWgTURjHfyeFtpKCOJS4BIfiJA5BOtSbOpSCHRy0QxEJpYNDKTceoZQjSLlJjs4ZHIJDVXCIUDI4qYNIpk6lFLmlRyeJIVYQziXvvN699+4uiX94kNx97/2++773vvceKLSzboc763aoel9UUyqI23QI/B8A4cGha+QZLO5Yso8UNIqEc4DUwWu6DuXKDaw9i0mEMAUCmJ2bBsD49C3XIHHnVH2koElDtKBx5DW81GTIBOXNk/ia88qC9L0U9Ovn79QAMsXDlqWJhC5PPlOgg0PXsLccQvN+YeB5ZUGaHykor4qEbSyQUDxsqq+ZCEhINdsih1QvRik7uuKrrN4AbtOJypFQfOrHJQppFvAKZNC7DOMa9C5ztbPjIDw7DrL3sSQkL6AQbBKQTNgkISpYNL1F0lXJHleGWOGzc9MpyOPVpwC8PWppB1HZDWciXsP7N73jENHx1dHr4f8N6UB57UBzOBGdAT58fsPDB0+igbPsZNKegh4tLQPw/stHqacCnLST6b9s5TJNDctFquTXVjciD2vD2MuksotPhIND10iFzmh3eLf9jHBtRZpco90BIFxbiZ4n7Yx2h1vA+b3FtGdi0era0l1T+nvkMpQFGwtSBKYDqCDSfUMYdkuB1qmkqv0ykHM/in+VuVkL//T9XM3crGlDplyw9pZDlTKD4xfUL5aVTvknp7RMn2q/jNfwlHYpUPKes9vwIF15rmj35U10dyMYsTLsz6tLjUqFQQJSFKYEiRKSlMiXLG+qPpAxvQG+L5ao3FEfDv2TUwBuf+1Hzwqdvd2mQ7cU0DL91MDxBtAyfbqlAGvPUjqkPamOsmBVi1Ubujy3hV7dZvDcBojWkQymXLBu08HecqLfQsmEX48BrD1LuWi1W7mIuQDKVJ9Hmxuh3LcJWTiCbSvcv5ihPn/J/sWM0g7gL+XuhTLw1n6aAAAAAElFTkSuQmCC", "happy": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAvCAYAAACLx2hbAAADBklEQVR4nM2YMWgaURjH/4ZCEjAlk9hFMpRMmTJ0uGYoDqGkDg7WoUjpkKGDyFEKORxEHMRCB3F2CKU4JC2EYCFkCB3SDiFkkgxBpLj0cAjBitqlr4O+6+Vy3nvf6VX/cKDHd+/97v/e9773DpiyuucJNm0GsWaJco7DzBLUTMC8P9AZAPimDQL8g3GlVFzzxE1XUKm4xho1nVGgUnGN8YvcoajhbrtPAnLzzJz1hpN1i0vzCIaWoWZU4dCl4horlLMyDM5Ab6NBx4nuOz0nd0LRHaBJyOwO9QVcAT1o1qWGzY2bJKDer9/CGLu5U8wVUdorSK15ngwZ4H6ueQbE9TP0kBQ/USA+XGZ3KMMFAPdkA4eNsnevItKAVHdIQKNkzTRtOwsOTXXHFdDObtX4XShnsbg0fyf7draz1GbpQNwJDuEknvZ68wYAGACyU0KYbrvPzOq2+1JXo6aTdwgkGFkQT6AmAUOFEq5DfL7IlA1PZXbH/KZbSoxtKTGhI3ZxMi4Js4w7E3uaAADsHlWG/18AAD4dfbwVLxvnGsgs3gkAfPm2j2ePnxsAojhZkRfGqBIGABx8PwEw2iFrnCdAUSVsdBBVwli+Hxwrzk4js6y0V/BplhJgbtipE7u44aotrG9SDvmqx/icfAkW2bSdpL7qMQCARTaN+9Y4HjO2ePqPupS1DdarHLJe5ZApaxv/t3w4QU0KRroC8wYv/Lr0i3x4U0AxVwQgX+1JW4JUXGMXfh1fSzlh7JNUBuudIAmGBGS2/McjP0Kr9tvT5lUdALBy1rl1XxZKKsvMZy29eYNirog/q6PjV846sMbLaiKnjnyAtho7iQTEFzezOIwdlF28SBOZQ/nACdKtQe0adw6RHCqUs7ZpnzgNoXlVN2CAwfKgZlSoGZXSBf2gCD9wfVnH9WVd+Azg4cmVa70ThNOXsXZaQ/e1ZsB4JnP5sJYSXh4aNZ3pSdUoFdTvi4DLo7SaUWHdmnClAwNn1IzqbZYB9t+ozfNDT6os31pAOtBHvrVgGyPSX/UOPJz1bo33AAAAAElFTkSuQmCC", "talk": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAApCAYAAAAvUenwAAACx0lEQVR4nK1XMWjbQBR9KoEk4EAn4y4mQ8mUKUMHN0MpIQTqoUPrIYTiIUMHY0SXCA/CeDDqJjx7CKV4SBsowYUQQuiQZgglk8kQjCleKjyE4BrbXXod7FPl07/TmfiBQDr9e+/fv/+/ToAE+YzFZO+mwZyM3LRNAGCVA8fQIQo6pJyTz1is3x2yVsNjuqtQzXlATVhcmkci+RCmbUaGKp+xmFMtSt+TAgBgnP9Qu60JqYAOgt7LHFIKPGo3tcKkWi0pMPj9R8UHgI69W3JDGXSvEAHRe3VvAY5fycezE+DhCXpPhQcgKnlsxN5n09qCMu9JARnETLJ2i+BOyLxXCuzt1/17p1rE4tJ8KLv2douRjoUEuKecVAWepl77DgAYoNnoguh3h1pXq+GpG6RIrkusJTILcpmIXwc83jptYhoYvGjELHm1tQMA+Hz8UUlA2Y03HW7J/Z9FnJxP2D+ujZ+3SSFdO7IO+CQA+Pr9E148fe0TRtmJkBbay9RzAMCXizPlCkQ7ETPrpjLM8eYW/Hhkt7Z9j7Lj2FKg7IIbXDlwjIkQGfUTHObegKU3yU0z6icAAJbe9MdFO27jz+E3UcePjdTGxPPpxWnIRvQ+ZMArmrpSq+tsUDtig9oRS62ua7eJkAo3uIp50tWI+PDOgVtyAYS7Kdla8xmLXcU8fKuUIsmf5W2s9RIkOSkQXOLPJzEkV+jPYfumCQBYvuxNjIsiE1kU3GivfQe35OLvitz75cseRHsRUxVaOU5XqwqkAE83ipwSoew5ptqDcvwMhc6o9+juAbkCp1ok03TnPIn2TdMnB0bpbNomxn9EIUgPXogBt9dN3F43iWlhaJ/sONZ6CahaR7dgof/W8sm1EWwXYuvg7aDV8JiXM/3WoPqnUx4dTduEJTm9FeIjz03bnC6L+CrEsWB8vZzJyp0FFOJDlDsLpA3HP5ulpBw86ntEAAAAAElFTkSuQmCC", "sleep": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB8AAAAxCAYAAAAiCHJ/AAAC6UlEQVR4nMVYPWjbQBT+XAJpIIFOxl1MhpKpXTp0UNzFQwipBw+uhxCKCRmN0VCIyGCMB+NCBtE5Q4bSoT/gwYWQwVOaIZROJkMwpmipyBCCa1wXSq+DfeIsn6S7k2J/cFiW3933vvfuvZMcw4xx2LDJrDm5DsTmRTx33Klyt8rX2cTMIz2/UPsR3/P6oZQ3QntLiQ8bNhFWX8obpNu2iYwDpbxB6FD0dbTIoDeUIleZA3iEfWllEYnkA+hlPTD8pbxB6kcVUb5gcgCInX1TWjASchGwqlWc9SV/aHWEQq8aJS75719/Aifycm1WTbz9UBfuYqHCDoTbG6HJKX4mH82GnIacVS0bcgBYcN8YL0DeFDLCi6io5pJ7wb3jjb0KqIMqqn3J94+bznX9qIKllcWpKtjfq8jy+ZNThZTQD7TUbOsWAAgApQg4xIPekLAY9IZCo9u2pQ8WT2JR0tAOREGs4oBT5zS/Iq01MrCqWQVbWo5sablApTw7UfXObqeKc5s7AIDjk/fj79sAgE8n7yYmitoJkbOgCwLAl68f8WL9pUMWZCcDbm/Pamnnev3JcwAjRezwsgtN3jhvIaulkdXSaJy3PCeL2nlhgR4k7INBYXPbWawwziUPPLtxtxPq9xM5jzVP8bn4CiSzwd1AseYpAIBkNpz7bjtqIwVacl5De5ziXkfeYv0ciJJ4KifsqeYHmlsKs2oCkDvVuIalvEG+L9uia+BpPyFNzAUNfWq3QP72rcCR2i0o59oz7ADw49kykmv85zPrqgMAWL3oT9yXUT9RauyLgG3dwqya+LfmPXn1og+3vQykHp1rcfkuJk3u3sksMc8Bnr0IpHJei7dwcD06TKLI+ZRyOplXajtnSVhXHYeY2ullXZoYCHhpuLns4Oay42cCANIbzRNsi3W3W1rP3bZN7KLu1LbK/zFAgHK9rMPweCs5iI8U62U9ug0H8P+Dc+fTLuqkdn3f1+ZOYBd1wn6q4j8zN3bKnmUFHAAAAABJRU5ErkJggg==", "side": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABkAAAAwCAYAAADkStGdAAADAElEQVR4nMWYP2gTURzHvycppWBExEq6dHISClI6tSmIg3To4FBSCUWO0klKepupQzhcvG4xdJIgGUrR0KFIwNAhONQOUhykOJTS4aYbpJRYagTpc7C/8927e/feJRG/cJD79/u8936/930vZ0BDhVyR0e9K3TF03uF1RScwALx8+yJp7HgVckW2/+GQEaiQKzLGGDs+8JgI7wlyfOD5oPN2hzHG2Hm70xUopfPQUHoQnfcfYQDA6O3EjZbmBABu3LyGx08WsTK/mjiwNoRAAMCyEwCAEfcIVskKFUZPkH7o/0EqdccoPy//W4goq2ShuGT75yPuUf8hJEo+gXWTL4VEDZnnniZpky+l2Ymtdao2jN19PK01Ag2KixE74wngVG0MpQcBACvzq1gzZ33gZe9YHCwSEhUcAH58/wkAgV5kRq9rwwIAMkTSebujdRwfeGoDFQG6wVWgUHXR8NDQ9EN+Tgq5InOqdleAuZkF//dWcwOeewqrZAEAq9QdI5B4PslJALXmJneex/qr9cAzAYiqB3yLSTxgOD2AWnMTpgDSWhlJW80NKXQ4PYCpsWls77X8azRkfbP6qbFp6b2eIFvNDZgzeQDA9l4L23stmDP5QI/XHk4GvYuvsCQSqwv4a6YjXz4ly4lMFNho7ACNHbDZBwCAhUdzmLiTDbtwt70BgksBASp1x4g0Mt4gkwQX1x8yyli3lMHExYuCy9xXC6KSytqlNyk3UYbJD8/nq17gvd3XNb2/FjqWT5aeXTTZ8rs37NeZy7KLZmTPQyUc1wNelIdxZHChaHTkPFEBiku2Xwyee/oHeH9SCpHaSt8XLb6KnKqtDdDdh6X4Gc5vRePkVO3AsxcLd2OfDwyXuOdVgaySFSphJaRbuYfxG3Af0u0+FwBOvh7hXqEkvZ+6tATxY4DSialR42cZPLvVQWa9nPgjgj/rdTZw3rIV63HSRYvvIbfXBaB2XVGxBqkTIAksBKAhoYP/OiEOnapByjX+5Fs78nqSaoyEiBWneV2q3/prcePAAKoMAAAAAElFTkSuQmCC", "back": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAApCAYAAAAvUenwAAAB7ElEQVR4nMVWPW/CQAx9QUhVh0odO6BO+TH9ARVdOladUJoxXSLE0owUMVWMXYr6A/pDGCMGxJARgcTHlA7Ikev4Likc7ZMiES72O7+zfQYcIGhHuWmtafpwME68us7DOASAXLNpyj9eP17op2qg4er6EiaShmawWe0QxqE1dNp9MupayVUClzASUNhVURxMUIU68pQIBuPEe7p7Lt5dRPF/Z3AygsE48aKHbvF+rExOIshmC/R7fbX6S5UMFG2iyJJ+rw/A3nNMUAkIJFUy6uL84gyb1U5dt6EUEu2SnHJIAgJJBFQ0yaAd5evlNudYL7e1nukky6eTLDfKKJ3XdVyLxIVzE0mRpqS3SedD4VHT0rLkUGSzBYB9ehcRuN45oZHOU9ze3Dt33HnsIJ2naPgtH59f784Jhm9D+C3/D7qp7J7Hgh/wYJx4J4+gABWbyyJzSmJybu2mNpDWBFM3VVurFmIy6v5wSg45Km80eRfw6paZxiNkxLmJqNCfdNR0DtqRusZt5DlYr0y5e5q8aTj79WQnD46DjfVGxzZ7AHuZpARBO8o10JpM0crJQ9NYknDnVQVWOgM5E3Fod4bsPXLdWgecREtT7pxtzg4eupSLpOCPKT0J1jQN47Byegvj0Jo9tVuFDL/ONwDwDS/vLxYuU2qvAAAAAElFTkSuQmCC"};
+const SAMPLE_TEXT="여우는 어린 왕자에게 비밀을 하나 알려 주었다. 마음으로 보아야 잘 보인다는 것이었다. 가장 중요한 것은 눈에 보이지 않는다고 여우는 말했다.";
+const KEY="reading-pet-demo-v2";
+const COLORS=["#c0584a","#4f7cac","#5b8c5a","#d79b3d","#8a5fb0","#3f8f8f","#b5656f","#6d6a3a"];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const color=t=>{let h=0;for(const ch of t)h=(h*31+ch.charCodeAt(0))>>>0;return COLORS[h%COLORS.length]};
+const localKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const addDays=(k,n)=>{const[y,m,d]=k.split("-").map(Number);return localKey(new Date(y,m-1,d+n))};
+const diffDays=(a,b)=>{const p=k=>{const[y,m,d]=k.split("-").map(Number);return Date.UTC(y,m-1,d)};return Math.round((p(b)-p(a))/864e5)};
+const fresh=()=>({today:localKey(new Date()),points:0,book:null,pending:null,shelf:[{title:"데미안",pages:220},{title:"모모",pages:300}],logs:[],quotes:["새는 알에서 나오려고 투쟁한다"],task:null,quizDay:null,usedSummaries:[],usedPhotos:[],chat:[],opened:false});
+let S;try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch{S=fresh()}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch{}};
+let ui={sheet:null,method:"summary",reply:null,quiz:null,quizResult:null,photo:null,editing:false,mood:null,newSpine:-1};
+
+/* 기획 1.4 하루 분량과 난이도 (앱의 lib/reading/model.ts 와 같은 규칙) */
+const POINTS={easy:10,normal:15,hard:20},DL={easy:"쉬움",normal:"보통",hard:"어려움"};
+function plan(b){const rem=Math.max(0,b.total-b.cur);const left=Math.max(1,diffDays(S.today,b.target)+1);const per=rem?Math.max(1,Math.ceil(rem/left)):0;const d=per<=15?"easy":per<=35?"normal":"hard";return{rem,left,per,from:Math.min(b.total,b.cur+1),to:Math.min(b.total,b.cur+per),d,pts:POINTS[d]}}
+function ensureTask(){if(!S.book)return;if(S.task&&S.task.date===S.today)return;const p=plan(S.book);if(!p.rem)return;S.task={date:S.today,title:`「${S.book.title}」 ${p.from}~${p.to}쪽 읽기`,pts:p.pts,done:false}}
+const skey=t=>t.toLowerCase().replace(/[\s.,!?~"'“”‘’()\[\]{}·…\-_/]+/g,"");
+function ruleCheck(s,title){const c=s.replace(/\s+/g,"");if(c.length<20)return"조금만 더 들려줘. 두세 문장이면 충분해.";if(skey(s)===skey(title))return"제목 말고, 읽은 부분에서 무슨 일이 있었는지 궁금해.";if(new Set(c).size<8)return"같은 말이 반복된 것 같아. 기억나는 장면 하나만 말해 줄래?";const w=s.split(/\s+/);if(w.length>=4&&new Set(w).size/w.length<.4)return"같은 말이 반복된 것 같아. 기억나는 장면 하나만 말해 줄래?";return null}
+const josa=(w,a,b)=>((w.charCodeAt(w.length-1)-44032)%28>0?a:b);
+/* 체험판의 '요약 검사' 대체 응답: 실제 앱은 로컬 LLM이 판단한다 */
+function mockJudge(s){const c=s.replace(/\s+/g,"");const first=(s.split(/(?<=[.!?])\s+/)[0]||s)+" ";const all=[...first.matchAll(/([가-힣]{2,}?)(?:가|이|는|은|를|을|에게|와|과)\s/g)].map(m=>m[1]);if(c.length<35||!all.length)return{pass:false,reply:"느낌은 알겠어. 그런데 누가 나왔고 무슨 일이 있었는지 한 장면만 더 들려줄래?"};const w=all[all.length-1];return{pass:true,reply:`${w}${josa(w,"이","가")} 나오는 장면이구나. 그다음엔 어떻게 될 것 같아?`}}
+/* 기획 1.5 독서 퀴즈: 사진 글자로 빈칸 문제 (앱의 규칙 버전과 같은 방식) */
+const STOP=new Set(["그리고","그러나","하지만","그래서","그런데","있었다","있다","했다","하는","것이","것은","그는","그녀는","나는","우리는","때문에","있는","없는","같은"]);
+const strip=w=>{const m=w.match(/^(.{2,}?)(은|는|이|가|을|를|에게|에서|에|의|와|과|도|로|으로|만|까지|부터|처럼|보다|이다|였다|이었다)$/);return m?m[1]:w};
+function quizFrom(text){const sents=text.replace(/\s+/g," ").split(/(?<=[.!?])\s+/).map(s=>s.trim()).filter(s=>s.replace(/\s/g,"").length>=10);if(!sents.length)return null;const tok=s=>s.split(/\s+/).map(w=>w.replace(/[^\p{L}\p{N}]/gu,"")).map(strip).filter(w=>w.length>=2&&!STOP.has(w)&&!/^\d+$/.test(w));const all=[...new Set(sents.flatMap(tok))];const ranked=[...sents].sort((a,b)=>tok(b).length-tok(a).length);for(const s of ranked){for(const ans of tok(s).sort((a,b)=>b.length-a.length)){const pool=all.filter(w=>w!==ans&&!s.includes(w));const src=pool.length>=2?pool:all.filter(w=>w!==ans);if(src.length<2)continue;const picks=[...src].sort(()=>Math.random()-.5).slice(0,2);const ch=[ans,...picks].sort(()=>Math.random()-.5);const i=s.indexOf(ans);return{q:`책에 나온 문장이야. 빈칸에 들어갈 말은? “${s.slice(0,i)}＿＿${s.slice(i+ans.length)}”`,ch,a:ch.indexOf(ans)}}}return null}
+function samplePage(n){const lines=["여우는 어린 왕자에게 비밀을","하나 알려 주었다. 마음으로","보아야 잘 보인다는 것이었다.","가장 중요한 것은 눈에 보이지","않는다고 여우는 말했다."];const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#f6eedc"/>${lines.map((l,i)=>`<text x="28" y="${70+i*34}" font-size="17" font-family="serif" fill="#333">${l}</text>`).join("")}<text x="150" y="370" font-size="16" text-anchor="middle" font-family="serif" fill="#555">${n}</text></svg>`;return"data:image/svg+xml,"+encodeURIComponent(svg)}
+function toast(t){const el=document.getElementById("toast");el.textContent=t;el.classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove("on"),2200)}
+const $=id=>document.getElementById(id);
+
+/* ── 방 ── */
+function form(){return S.shelf.length>=5?"form3":S.shelf.length>=1?"form2":"form1"}
+function setMood(m,ms=2200){ui.mood=m;renderPet();clearTimeout(setMood.t);if(m)setMood.t=setTimeout(()=>{ui.mood=null;renderPet()},ms)}
+function say(t,mood="talk"){$("bubble").textContent=t;$("bubble").hidden=false;ui.sayAt=Date.now();if(mood)setMood(mood)}
+function idleLine(){const b=S.book,p=b&&plan(b);if(S.pending)return`「${S.pending.title}」 다 읽었어! 책장에 꽂아 줄래?`;if(!b)return"읽고 싶은 책 있어? 나를 눌러서 책을 알려 줘.";if(S.task&&S.task.done)return"오늘 분량은 끝! 내일도 같이 읽자.";return`오늘은 ${p.from}쪽부터 ${p.to}쪽까지야. 다 읽으면 나를 눌러 줘.`}
+function renderPet(){const night=new Date().getHours()>=23||new Date().getHours()<6;const key=ui.mood||(night&&!S.pending?"sleep":form());$("petImg").src=SP[key];const w=key==="happy"?36:key==="sleep"?31:24;$("petImg").style.width=`calc(var(--px,6px)*${w})`}
+function spines(n,{big=false}={}){const rows=[[],[],[]];const per=big?9:Math.max(5,Math.floor(($("case").clientWidth-20)/((big?26:18)+3)));S.shelf.forEach((b,i)=>{const r=Math.min(2,Math.floor(i/per));rows[r].push(`<span class="sp${i===ui.newSpine?" new":""}" title="${esc(b.title)}" style="background:${color(b.title)};height:${62+((b.pages+i*13)%4)*9}%"><em>${esc(b.title)}</em></span>`)});const nextRow=Math.min(2,Math.floor(S.shelf.length/per));rows[nextRow].push(`<span class="slot${S.pending?" glow":""}" ${S.pending?'id="nextSlot'+(big?"Big":"")+'"':""}></span>`);return rows.map(r=>`<div class="shelfrow">${r.join("")}</div>`).join("")}
+function renderRoom(){ensureTask();$("case").innerHTML=spines();$("case").setAttribute("aria-label",`책장 열기, 완독 ${S.shelf.length}권`);$("pts").textContent=S.points;$("dayChip").textContent=`${S.today.slice(5).replace("-","/")}`;$("carry").innerHTML=S.pending?`<span class="carry" style="background:${color(S.pending.title)}" title="다 읽은 책"></span>`:"";$("tap").hidden=S.opened&&!S.pending;renderPet()}
+
+/* ── 링 메뉴: 토끼를 눌러야 기능이 열린다 (팀 프로토타입의 펫 탭 방식) ── */
+function openRing(){S.opened=true;save();const items=[{k:"verify",ico:'<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',l:"독서 인증",primary:true},{k:"book",ico:'<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 5.5c3-1 6-1 9 1 3-2 6-2 9-1v13c-3-1-6-1-9 1-3-2-6-2-9-1z"/><path d="M12 6.5v13"/></svg>',l:S.book?"오늘 분량":"책 고르기"},{k:"talk",ico:'<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>',l:"대화"},{k:"shelf",ico:'<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="8.5" y="6" width="4" height="14" rx="1"/><rect x="14" y="3" width="3.5" height="17" rx="1"/><rect x="18.5" y="7" width="2.5" height="13" rx="1" transform="rotate(-10 19.7 13.5)"/></svg>',l:"책장",dot:!!S.pending}];
+  const room=$("room").getBoundingClientRect(),pet=$("pet").getBoundingClientRect();const cx=pet.left-room.left+pet.width/2,cy=room.bottom-pet.top-pet.height*0.45;const R=Math.min(130,room.width*0.3);const ang=[200,250,290,340];
+  $("rbtns").innerHTML=items.map((it,i)=>{const a=ang[i]*Math.PI/180;return`<button class="rbtn${it.primary?" primary":""}" type="button" data-open="${it.k}" style="left:${cx+R*Math.cos(a)}px;bottom:${cy-R*Math.sin(a)}px;transition-delay:${i*40}ms"><span><span class="ico" aria-hidden="true">${it.ico}</span>${it.l}</span>${it.dot?'<span class="dot" aria-label="할 일 있음"></span>':""}</button>`}).join("");
+  $("ring").classList.add("on");$("bubble").hidden=true;$("pet").setAttribute("aria-expanded","true");$("tap").hidden=true;setMood("talk",900);$("rbtns").querySelector("button")?.focus()}
+function closeRing(){$("ring").classList.remove("on");$("bubble").hidden=false;$("pet").setAttribute("aria-expanded","false")}
+
+/* ── 시트 ── */
+const TITLES={verify:"독서 인증",book:"오늘 분량",talk:"책콩과 대화",shelf:"책장"};
+function openSheet(k){closeRing();if(k==="verify"&&!S.book){k="book";toast("먼저 읽을 책을 알려 주세요")}ui.sheet=k;$("sheetTitle").textContent=TITLES[k];$("sheet").classList.add("on");renderSheet();setTimeout(()=>$("sheet").querySelector(".x").focus(),30)}
+function closeSheet(){ui.sheet=null;$("sheet").classList.remove("on");renderRoom();if(!ui.sayAt||Date.now()-ui.sayAt>1500)say(idleLine(),null);$("pet").focus()}
+function bookCard(){const b=S.book,p=plan(b),done=S.task&&S.task.done;return`<section class="card" aria-label="읽는 책"><div class="bookhead"><span class="cover" style="background:${color(b.title)}">${esc(b.title[0])}</span><div class="bi"><b>${esc(b.title)}</b><span>${b.cur} / ${b.total}쪽 · ${b.target.slice(5).replace("-","/")}까지 · 알림 ${b.rem}</span></div></div><div class="bar"><i style="width:${Math.round(b.cur/b.total*100)}%"></i></div><div class="line"><span class="badge ${p.d}">${DL[p.d]}</span><span>오늘 ${p.per}쪽 (${p.from}~${p.to}쪽) · 남은 ${p.left}일</span><span class="pts">${done?"완료":p.pts+"P"}</span></div></section>`}
+function setupForm(){const b=S.book;return`<section class="card"><h3>${b?"책 정보 고치기":"어떤 책을 읽을까?"}</h3><label class="f">책 제목<input id="bt" maxlength="60" value="${esc(b?b.title:"어린 왕자")}"></label><div class="row"><label class="f">전체 쪽수<input id="bp" inputmode="numeric" value="${b?b.total:120}"></label>${b?"":`<label class="f">이미 읽은 쪽 (선택)<input id="bc" inputmode="numeric" value="40"></label>`}</div><div class="row"><label class="f">다 읽을 날<input id="bd" type="date" min="${S.today}" value="${b?b.target:addDays(S.today,3)}"></label><label class="f">독서 알림<input id="br" type="time" value="${b?b.rem:"21:00"}"></label></div><div class="acts">${b?`<button class="ghost" type="button" data-a="cancelEdit">취소</button>`:""}<button class="btn" type="button" data-a="saveBook">${b?"저장":"이 책으로 시작"}</button></div></section>`}
+function pendingCard(){const b=S.pending;return`<section class="card pending" aria-label="다 읽은 책"><span class="cover" id="pendingCover" style="background:${color(b.title)}">${esc(b.title[0])}</span><div class="bi"><b>${esc(b.title)}</b><span>완독! 책장 빈칸에 꽂아 주세요.</span></div><button class="btn" type="button" data-a="shelve">책장에 꽂기</button></section>`}
+function renderSheet(){const k=ui.sheet;if(!k)return;let h="";
+  if(k==="book"){if(S.pending)h+=pendingCard();h+=!S.book||ui.editing?setupForm():bookCard()+`<div class="acts"><button class="ghost" type="button" data-a="edit">책 정보 고치기</button><button class="btn" type="button" data-open="verify">인증하러 가기</button></div>`}
+  if(k==="verify"&&!S.book){if(ui.reply)h+=`<section class="card reply ${ui.reply.tone}" id="replyCard" aria-live="polite"><img src="${SP.happy}" alt=""><p>${esc(ui.reply.t)}</p></section>`;if(S.pending)h+=pendingCard();h+=`<div class="acts"><button class="btn" type="button" data-open="book">다음 책 고르기</button></div>`}
+  else if(k==="verify"){const b=S.book,p=plan(b),m=ui.method;h+=bookCard()+`<section class="card" aria-label="인증"><div class="tabs" role="tablist">${[["summary","감상 요약"],["photo","페이지 사진"],["manual","완료만"]].map(([x,l])=>`<button type="button" role="tab" aria-selected="${m===x}" data-m="${x}">${l}</button>`).join("")}</div>
+${m==="summary"?`<textarea id="summary" rows="3" maxlength="800" placeholder="읽은 내용을 두세 문장으로 들려주세요"></textarea><p class="help">실제 앱은 로컬 LLM이 책 내용과 관련된 성의 있는 요약인지 판단해요. 체험판은 규칙으로 흉내 내요. 통과하면 인증 보너스 +50%.</p>`
+:m==="photo"?`<div class="photo"><button class="ghost" type="button" data-a="sample">샘플 페이지 사진 쓰기</button><label class="ghost">내 사진 고르기<input id="file" type="file" accept="image/*" hidden></label></div>${ui.photo?`<div class="thumb"><img src="${ui.photo.src}" alt="고른 페이지 사진">${ui.photo.text?"샘플 사진: 글자와 쪽 번호를 읽을 수 있어요":"내 사진: 체험판은 글자를 못 읽어요. 아래에 한 문장을 적으면 퀴즈가 나와요."}</div>`:""}${ui.photo&&!ui.photo.text?`<label class="f">사진 속 한두 문장 (퀴즈 재료)<textarea id="pageText" rows="2"></textarea></label>`:""}<p class="help">쪽 번호를 기록하고, 사진 속 글자로 퀴즈를 하나 내요. 실제 앱은 로컬 비전 LLM으로 글자를 읽어요.</p>`
+:`<p class="help">LLM이 응답하지 않을 때 쓰는 대체 인증이에요. 기록은 되지만 인증 보너스는 없어요.</p>`}
+<label class="f">어디까지 읽었나요${m==="photo"?" (비우면 사진에서 찾기)":""}<input id="toPage" inputmode="numeric" placeholder="${p.to}"></label><label class="f">인상 깊은 문장 (선택, 책콩이 기억해요)<input id="quote" maxlength="200" placeholder="마음에 남은 한 줄"></label><button class="btn" type="button" data-a="submit">인증하기</button></section>`;
+    if(ui.reply)h+=`<section class="card reply ${ui.reply.tone}" id="replyCard" aria-live="polite"><img src="${SP[ui.reply.tone==="good"?"happy":"talk"]}" alt=""><p>${esc(ui.reply.t)}</p></section>`;
+    if(ui.quiz)h+=`<section class="card" aria-label="독서 퀴즈"><h3>독서 퀴즈</h3><p style="margin:0">${esc(ui.quiz.q)}</p><div class="choices">${ui.quiz.ch.map((c,i)=>`<button type="button" data-q="${i}" class="${ui.quizResult?(i===ui.quiz.a?"ok":i===ui.quizResult.pick?"no":""):""}" ${ui.quizResult?"disabled":""}>${esc(c)}</button>`).join("")}</div>${ui.quizResult?`<p class="${ui.quizResult.ok?"good-t":"bad-t"}">${esc(ui.quizResult.t)}</p>`:""}</section>`}
+  if(k==="shelf"){if(S.pending)h+=pendingCard();h+=`<div class="bigshelf" aria-label="책장, 완독 ${S.shelf.length}권">${spines(0,{big:true})}</div><p class="help">완독 ${S.shelf.length}권. 책이 늘수록 책콩이 자라요 (1권 Form II, 5권 Form III).</p>`;if(S.quotes.length)h+=`<section class="card"><h3>책콩이 기억하는 문장</h3><ul class="quotes">${S.quotes.slice(0,5).map(q=>`<li>“${esc(q)}”</li>`).join("")}</ul></section>`;if(S.logs.length)h+=`<section class="card"><h3>최근 기록</h3><ul class="logs">${S.logs.slice(0,8).map(l=>`<li><span class="d">${l.date.slice(5).replace("-","/")}</span><span><b>${l.from}~${l.to}쪽 · ${{summary:"감상 요약",photo:"페이지 사진",manual:"완료만 (대체 인증)"}[l.m]}</b>${l.summary?`<small>${esc(l.summary)}</small>`:""}</span></li>`).join("")}</ul></section>`}
+  if(k==="talk"){const msgs=S.chat.length?S.chat:[{me:false,t:idleLine()}];h+=`<ul class="chat">${msgs.slice(-12).map(m=>`<li class="${m.me?"me":"pet"}">${esc(m.t)}</li>`).join("")}</ul><form class="send" id="sendForm"><input id="msg" placeholder="책콩에게 말 걸기" autocomplete="off"><button class="btn" type="submit">보내기</button></form><p class="help">체험판 대화는 정해 둔 대체 응답이에요. 실제 앱은 로컬 LLM이 독서 주민 말투로 답해요.</p>`}
+  $("sheetBody").innerHTML=h}
+
+function petReply(t){if(/몇\s*쪽|분량|오늘/.test(t)&&S.book){const p=plan(S.book);return S.task&&S.task.done?"오늘 분량은 벌써 끝냈어! 내일 분량은 내일 알려 줄게.":`오늘은 ${p.from}쪽부터 ${p.to}쪽까지, ${p.per}쪽이야.`}if(/문장|기억/.test(t)&&S.quotes.length)return`네가 좋아한 문장 기억나. “${S.quotes[0]}” 지금 읽으니 어때?`;if(/재밌|좋았|슬펐|감동/.test(t))return"어떤 장면에서 그렇게 느꼈어? 궁금해.";if(/안녕|하이/.test(t))return"안녕! 오늘은 어디까지 읽을 거야?";return S.book?`「${S.book.title}」 이야기야? 지금 ${S.book.cur}쪽까지 읽었지. 그다음이 궁금해.`:"요즘 읽고 싶은 책 있어?"}
+
+function submit(){const b=S.book;const page=Number($("toPage").value||0);const quote=$("quote").value.trim();let fb="",tone="good",bonus=false;
+  if(ui.method==="photo"){if(!ui.photo)return toast("페이지 사진을 골라 주세요");if(S.usedPhotos.includes(ui.photo.id))return toast("이미 인증에 쓴 사진이에요. 새로 찍어 주세요.")}
+  const to=page||(ui.method==="photo"&&ui.photo.page)||0;
+  if(!to)return toast("어디까지 읽었는지 쪽 번호를 적어 주세요");if(to>b.total)return toast("책의 전체 쪽수보다 큰 쪽이에요");if(to<=b.cur)return toast("지난 기록보다 뒤쪽까지 읽었을 때 인증할 수 있어요");
+  const from=b.cur+1;let summary="";
+  if(ui.method==="summary"){summary=$("summary").value.trim();const r=ruleCheck(summary,b.title);if(r){ui.reply={t:r,tone:"retry"};return renderSheet()}if(S.usedSummaries.includes(skey(summary)))return toast("전에 쓴 요약과 같아요. 오늘 읽은 내용으로 다시 적어 주세요.");const j=mockJudge(summary);if(!j.pass){ui.reply={t:j.reply,tone:"retry"};return renderSheet()}fb=j.reply;bonus=true;S.usedSummaries.push(skey(summary));ui.quiz=null}
+  else if(ui.method==="photo"){fb=ui.photo.page&&!page?`사진에서 ${ui.photo.page}쪽을 찾았어.`:`${to}쪽까지 읽은 사진 잘 받았어.`;bonus=true;S.usedPhotos.push(ui.photo.id);const text=ui.photo.text||$("pageText")?.value.trim()||"";const q=text?quizFrom(text):null;ui.quiz=q;ui.quizResult=null;fb+=q?" 사진 속 내용으로 문제 하나 내 볼게.":" 사진 속 글자는 못 읽었어."}
+  else{fb=`${to}쪽까지 읽었구나. 완료로 적어 둘게. 어떤 장면이 제일 기억에 남았어?`;tone="plain";ui.quiz=null}
+  if(S.task&&!S.task.done){S.task.done=true;const g=Math.round(S.task.pts*(bonus?1.5:1));S.points+=g;fb+=` (+${g}P${bonus?", 인증 보너스":""})`}
+  S.logs.unshift({date:S.today,from,to,m:ui.method,summary});if(quote)S.quotes.unshift(quote);
+  b.cur=to;if(to>=b.total){S.pending={title:b.title,pages:b.total};S.book=null;S.task=null;S.points+=20;fb+=` 「${b.title}」 완독이야! (+20P) 이제 책장에 꽂아 줘.`}
+  ui.reply={t:fb,tone};ui.photo=null;save();renderSheet();renderRoom();setMood(tone==="good"?"happy":"talk");$("replyCard")?.scrollIntoView({block:"center",behavior:"smooth"})}
+
+/* 핵심: 다 읽은 책을 책장 빈칸에 꽂는다 */
+function shelve(){if(!S.pending)return;const src=$("pendingCover");const big=$("nextSlotBig");const tgt=big||$("nextSlot");const b=S.pending;const finish=()=>{S.shelf.push(b);S.pending=null;ui.newSpine=S.shelf.length-1;save();renderRoom();if(ui.sheet!=="shelf"){ui.sheet="shelf";$("sheetTitle").textContent=TITLES.shelf}renderSheet();say(`「${b.title}」 책장에 꽂았어! 벌써 ${S.shelf.length}권이야.`,"happy");toast(`책장에 「${b.title}」 꽂았어요`);setTimeout(()=>{ui.newSpine=-1},800)};
+  if(!src||!tgt||matchMedia("(prefers-reduced-motion: reduce)").matches)return finish();
+  const a=src.getBoundingClientRect(),t=tgt.getBoundingClientRect();const f=document.createElement("div");f.className="fly";f.style.background=color(b.title);Object.assign(f.style,{left:a.left+"px",top:a.top+"px"});document.body.appendChild(f);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{Object.assign(f.style,{left:t.left+"px",top:(t.bottom-54)+"px",width:t.width+"px",transform:"rotate(0deg)"})}));setTimeout(()=>{f.remove();finish()},720)}
+
+function answer(i){if(!ui.quiz||ui.quizResult)return;const ok=i===ui.quiz.a;let t;if(ok){if(S.quizDay!==S.today){S.quizDay=S.today;S.points+=5;t="맞았어! 제대로 읽었네. 추가로 5P 줄게."}else t="맞았어! 오늘 퀴즈 포인트는 이미 받아서 칭찬만 해 줄게."}else t=`아쉽다, 정답은 “${ui.quiz.ch[ui.quiz.a]}”였어. 그 부분 다시 한번 볼래?`;ui.quizResult={ok,pick:i,t};save();renderSheet();renderRoom();setMood(ok?"happy":"talk")}
+
+document.addEventListener("click",e=>{const t=e.target.closest("[data-a],[data-m],[data-q],[data-open]");if(!t)return;
+  if(t.dataset.open)return openSheet(t.dataset.open);
+  if(t.dataset.m){ui.method=t.dataset.m;return renderSheet()}
+  if(t.dataset.q!=null)return answer(Number(t.dataset.q));
+  const a=t.dataset.a;
+  if(a==="closeRing")return closeRing();if(a==="closeSheet")return closeSheet();
+  if(a==="submit")return submit();if(a==="shelve")return shelve();
+  if(a==="edit"){ui.editing=true;return renderSheet()}if(a==="cancelEdit"){ui.editing=false;return renderSheet()}
+  if(a==="sample"){const n=Math.min(S.book.total,plan(S.book).to);ui.photo={id:"sample-"+S.book.title+n,src:samplePage(n),text:SAMPLE_TEXT,page:n};return renderSheet()}
+  if(a==="saveBook"){const title=$("bt").value.trim(),total=Number($("bp").value),target=$("bd").value,rem=$("br").value||"21:00";const cur=S.book?S.book.cur:Number($("bc").value||0);
+    if(!title||!(total>0))return toast("책 제목과 쪽수를 다시 확인해 주세요");if(!target||target<S.today)return toast("목표일은 오늘이나 그 뒤로 골라 주세요");if(cur>=total)return toast("이미 읽은 쪽이 전체 쪽수보다 작아야 해요");
+    if(S.book){Object.assign(S.book,{title,total:Math.max(total,cur+1),target,rem});if(S.task&&!S.task.done)S.task=null}else{S.book={title,total,cur,target,rem};if(S.task&&S.task.done&&S.task.date===S.today){}else S.task=null}
+    ui.editing=false;ui.reply=null;save();renderRoom();renderSheet();say(`「${title}」 좋아! 오늘은 ${plan(S.book).per}쪽만 읽자.`,"happy")}});
+$("pet").addEventListener("click",()=>$("ring").classList.contains("on")?closeRing():openRing());
+$("case").addEventListener("click",()=>openSheet("shelf"));
+document.addEventListener("submit",e=>{if(e.target.id!=="sendForm")return;e.preventDefault();const v=$("msg").value.trim();if(!v)return;S.chat.push({me:true,t:v});S.chat.push({me:false,t:petReply(v)});save();renderSheet();setMood("talk");setTimeout(()=>$("msg")?.focus(),0)});
+document.addEventListener("change",e=>{if(e.target.id!=="file")return;const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{ui.photo={id:f.name+f.size+f.lastModified,src:r.result,text:"",page:null};renderSheet()};r.readAsDataURL(f)});
+document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;if(ui.sheet)closeSheet();else closeRing()});
+$("nextDay").addEventListener("click",()=>{S.today=addDays(S.today,1);ui.reply=null;ui.quiz=null;ensureTask();save();renderRoom();say(idleLine());toast("다음 날이 됐어요. 새 분량이 정해져요.")});
+$("reset").addEventListener("click",()=>{S=fresh();ui={sheet:null,method:"summary",reply:null,quiz:null,quizResult:null,photo:null,editing:false,mood:null,newSpine:-1};save();closeSheet();closeRing();say(idleLine())});
+const fit=()=>{const h=$("room").clientHeight;document.documentElement.style.setProperty("--px",Math.max(4,Math.min(7,Math.floor(h/95)))+"px");renderRoom()};
+new ResizeObserver(fit).observe($("room"));
+renderRoom();say(idleLine());
+}
+</script>
+</body>
+</html>

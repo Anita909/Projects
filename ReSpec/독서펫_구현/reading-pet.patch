@@ -1,0 +1,2888 @@
+diff --git a/apps/web/src/app/(app)/adopt/page.tsx b/apps/web/src/app/(app)/adopt/page.tsx
+index e776f42..1c65312 100644
+--- a/apps/web/src/app/(app)/adopt/page.tsx
++++ b/apps/web/src/app/(app)/adopt/page.tsx
+@@ -30,7 +30,7 @@ export default function AdoptPage() {
+         mode="adopt"
+         nickname={nickname}
+         user={{ birthYear: user.birthYear, birthDate: user.birthDate }}
+-        existing={{ saju: saju?.name, meal: meal?.name, weather: pets.find((p) => p.category === "weather")?.name }}
++        existing={{ saju: saju?.name, meal: meal?.name, weather: pets.find((p) => p.category === "weather")?.name, book: pets.find((p) => p.category === "book")?.name }}
+         onExit={() => router.replace("/home")}
+         onFinish={async (_nick, petId) => {
+           await refresh();
+diff --git a/reading-work/apps/web/src/app/api/pets/[id]/reading/logs/route.ts b/apps/web/src/app/api/pets/[id]/reading/logs/route.ts
+new file mode 100644
+index 0000000..e9b96de
+--- /dev/null
++++ b/apps/web/src/app/api/pets/[id]/reading/logs/route.ts
+@@ -0,0 +1,34 @@
++import { logReading } from "@/lib/reading/service";
++import { parseAndValidateProofFile, type ValidatedProofImage } from "@/lib/uploads";
++import { ApiError, handleRouteError, jsonOk, parsePositiveInt, readJsonBody, requireUserByNickname } from "@/lib/users";
++
++/**
++ * 독서 인증 기록. JSON(감상 요약·완료 버튼) 또는 multipart(payload=JSON 문자열, photo=페이지 사진).
++ * 요약이 부족하면 verdict="retry"로 돌려주고 저장하지 않는다.
++ */
++export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
++  try {
++    const { id } = await context.params;
++    const petId = parsePositiveInt(id, "invalid_pet_id");
++    const contentType = request.headers.get("content-type") ?? "";
++    let body: Record<string, unknown>;
++    let photo: ValidatedProofImage | undefined;
++    if (contentType.includes("multipart/form-data")) {
++      const form = await request.formData();
++      try {
++        body = JSON.parse(String(form.get("payload") ?? "{}"));
++      } catch {
++        throw new ApiError(400, "invalid_json");
++      }
++      const file = form.get("photo");
++      if (file && typeof file !== "string" && file.size > 0) photo = await parseAndValidateProofFile(file);
++    } else {
++      body = await readJsonBody(request);
++    }
++    const user = await requireUserByNickname(body.nickname);
++    const result = await logReading(user.id, petId, body.log, photo);
++    return jsonOk({ result }, result.log ? 201 : 200);
++  } catch (err) {
++    return handleRouteError(err);
++  }
++}
+diff --git a/reading-work/apps/web/src/app/api/pets/[id]/reading/quiz/route.ts b/apps/web/src/app/api/pets/[id]/reading/quiz/route.ts
+new file mode 100644
+index 0000000..967fbbd
+--- /dev/null
++++ b/apps/web/src/app/api/pets/[id]/reading/quiz/route.ts
+@@ -0,0 +1,17 @@
++import { addQuizText, answerQuiz } from "@/lib/reading/service";
++import { handleRouteError, jsonOk, parsePositiveInt, readJsonBody, requireUserByNickname } from "@/lib/users";
++
++/** 퀴즈 답하기 {logId, answerIndex} 또는 사진 글자를 못 읽었을 때 문장으로 퀴즈 만들기 {logId, text}. */
++export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
++  try {
++    const { id } = await context.params;
++    const petId = parsePositiveInt(id, "invalid_pet_id");
++    const body = await readJsonBody(request);
++    const user = await requireUserByNickname(body.nickname);
++    const logId = parsePositiveInt(String(body.logId ?? ""), "invalid_log_id");
++    if (typeof body.text === "string") return jsonOk({ log: await addQuizText(user.id, petId, logId, body.text) });
++    return jsonOk({ answer: await answerQuiz(user.id, petId, logId, body.answerIndex) });
++  } catch (err) {
++    return handleRouteError(err);
++  }
++}
+diff --git a/reading-work/apps/web/src/app/api/pets/[id]/reading/route.ts b/apps/web/src/app/api/pets/[id]/reading/route.ts
+new file mode 100644
+index 0000000..640b52b
+--- /dev/null
++++ b/apps/web/src/app/api/pets/[id]/reading/route.ts
+@@ -0,0 +1,28 @@
++import { getReadingToday, saveReadingBook } from "@/lib/reading/service";
++import { handleRouteError, jsonOk, parsePositiveInt, readJsonBody, requireUserByNickname } from "@/lib/users";
++
++/** 독서 펫 오늘 요약 (읽는 책·오늘 분량·할 일·기록·책장). 책이 없으면 book=null. */
++export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
++  try {
++    const { id } = await context.params;
++    const petId = parsePositiveInt(id, "invalid_pet_id");
++    const url = new URL(request.url);
++    const user = await requireUserByNickname(url.searchParams.get("nickname") ?? "");
++    return jsonOk({ today: await getReadingToday(user.id, petId) });
++  } catch (err) {
++    return handleRouteError(err);
++  }
++}
++
++/** 읽을 책 등록·수정 (제목·전체 쪽수·목표일·알림 시각). */
++export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
++  try {
++    const { id } = await context.params;
++    const petId = parsePositiveInt(id, "invalid_pet_id");
++    const body = await readJsonBody(request);
++    const user = await requireUserByNickname(body.nickname);
++    return jsonOk({ today: await saveReadingBook(user.id, petId, body.book) });
++  } catch (err) {
++    return handleRouteError(err);
++  }
++}
+diff --git a/reading-work/apps/web/src/app/api/pets/[id]/reading/shelf/route.ts b/apps/web/src/app/api/pets/[id]/reading/shelf/route.ts
+new file mode 100644
+index 0000000..4a74f38
+--- /dev/null
++++ b/apps/web/src/app/api/pets/[id]/reading/shelf/route.ts
+@@ -0,0 +1,15 @@
++import { shelveBook } from "@/lib/reading/service";
++import { handleRouteError, jsonOk, parsePositiveInt, readJsonBody, requireUserByNickname } from "@/lib/users";
++
++/** 완독한 책을 책장에 꽂기 {nickname, bookId}. */
++export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
++  try {
++    const { id } = await context.params;
++    const petId = parsePositiveInt(id, "invalid_pet_id");
++    const body = await readJsonBody(request);
++    const user = await requireUserByNickname(body.nickname);
++    return jsonOk(await shelveBook(user.id, petId, body.bookId));
++  } catch (err) {
++    return handleRouteError(err);
++  }
++}
+diff --git a/apps/web/src/components/home/ActionRing.tsx b/apps/web/src/components/home/ActionRing.tsx
+index ed7a2f6..41cf0e9 100644
+--- a/apps/web/src/components/home/ActionRing.tsx
++++ b/apps/web/src/components/home/ActionRing.tsx
+@@ -6,7 +6,7 @@ import { Icon } from "@/components/shell/Icon";
+ import { haptic } from "@/components/shell/haptics";
+ import { useLifeState } from "@/hooks/useLifeState";
+ import { useSession } from "@/components/shell/AppSession";
+-import { formatKstTime, isMealCategory, isSajuCategory, SLOT_LABEL, upcomingAgenda, type AgentLifeState } from "./homeModel";
++import { formatKstTime, isBookCategory, isMealCategory, isSajuCategory, SLOT_LABEL, upcomingAgenda, type AgentLifeState } from "./homeModel";
+ import { categoryColor } from "./petColors";
+ import { layoutRing, RING_BUTTON, type RingBounds } from "./ringGeometry";
+ import { measureWorldInsets } from "./worldInsets";
+@@ -25,6 +25,8 @@ export function ringActions(pet: Pick<PetSummary, "category">, inRoom: boolean):
+     ? { key: "record", label: "오늘 날씨", icon: "umbrella", primary: true }
+     : isMealCategory(pet.category)
+     ? { key: "record", label: "사진 기록", icon: "camera", primary: true }
++    : isBookCategory(pet.category)
++    ? { key: "record", label: "독서 인증", icon: "book", primary: true }
+     : isSajuCategory(pet.category)
+       ? { key: "record", label: "오늘 기운", icon: "sparkle", primary: true }
+       : { key: "record", label: "할 일", icon: "list", primary: true };
+diff --git a/apps/web/src/components/home/PetQuickActions.tsx b/apps/web/src/components/home/PetQuickActions.tsx
+index df5e45c..37c84a4 100644
+--- a/apps/web/src/components/home/PetQuickActions.tsx
++++ b/apps/web/src/components/home/PetQuickActions.tsx
+@@ -19,11 +19,12 @@ import { openDecorStudio } from "@/components/decor";
+ import { AgendaList, Meter } from "./AgendaList";
+ import { ActivityNow, DiaryFeed, NeedsBars } from "./LifeWidgets";
+ import { categoryColor, categoryLabel } from "./petColors";
+-import { isMealCategory, isSajuCategory, statusLine } from "./homeModel";
++import { isBookCategory, isMealCategory, isSajuCategory, statusLine } from "./homeModel";
+ import { useVillage } from "./VillageProvider";
+ 
+-export function recordPanelFor(pet: PetSummary): "meal" | "life" | "goal" {
++export function recordPanelFor(pet: PetSummary): "meal" | "book" | "life" | "goal" {
+   if (isMealCategory(pet.category)) return "meal";
++  if (isBookCategory(pet.category)) return "book";
+   if (isSajuCategory(pet.category)) return "life";
+   return "goal";
+ }
+@@ -208,7 +209,7 @@ export function PetQuickActions({ pet, onDone }: { pet: PetSummary; onDone: () =
+           className="rs-text-btn"
+           onClick={() => (saju ? sheets.openSaju(pet.id, "today") : pet.category === "weather" ? sheets.openWeather() : sheets.openPanel(recordPanelFor(pet), pet.id))}
+         >
+-          {meal ? "식단 자세히" : saju ? "사주 자세히" : pet.category === "weather" ? "날씨 자세히" : "할 일 자세히"} <Icon name="chevron" size={14} />
++          {meal ? "식단 자세히" : isBookCategory(pet.category) ? "독서 자세히" : saju ? "사주 자세히" : pet.category === "weather" ? "날씨 자세히" : "할 일 자세히"} <Icon name="chevron" size={14} />
+         </button>
+       </div>
+     </div>
+diff --git a/apps/web/src/components/home/homeModel.ts b/apps/web/src/components/home/homeModel.ts
+index 3c0afc8..d331869 100644
+--- a/apps/web/src/components/home/homeModel.ts
++++ b/apps/web/src/components/home/homeModel.ts
+@@ -56,6 +56,11 @@ export function isMealCategory(c: PetCategory | string) {
+   return c === "meal";
+ }
+ 
++/** 독서 펫 (기획: plan/독서_펫_기획.md) */
++export function isBookCategory(c: PetCategory | string) {
++  return c === "book";
++}
++
+ export function kstHour(now: Date): number {
+   return (now.getUTCHours() + 9) % 24;
+ }
+diff --git a/apps/web/src/components/home/petColors.ts b/apps/web/src/components/home/petColors.ts
+index b9b33b7..5dfa169 100644
+--- a/apps/web/src/components/home/petColors.ts
++++ b/apps/web/src/components/home/petColors.ts
+@@ -1,8 +1,9 @@
+ import type { PetCategory } from "@/lib/types";
+-import { isMealCategory, isSajuCategory } from "./homeModel";
++import { isBookCategory, isMealCategory, isSajuCategory } from "./homeModel";
+ 
+ export function categoryColor(category: PetCategory | string): string {
+   if (category === "weather") return "#2d8ccb";
++  if (isBookCategory(category)) return "#a8743f";
+   if (isSajuCategory(category)) return "#5b5fc7";
+   if (isMealCategory(category)) return "#e2674f";
+   return "#4f8a6b";
+@@ -10,6 +11,7 @@ export function categoryColor(category: PetCategory | string): string {
+ 
+ export function categoryLabel(category: PetCategory | string): string {
+   if (category === "weather") return "날씨 펫";
++  if (isBookCategory(category)) return "독서 펫";
+   if (isSajuCategory(category)) return "사주 펫";
+   if (isMealCategory(category)) return "식단 펫";
+   const map: Record<string, string> = {
+@@ -26,6 +28,7 @@ export function categoryLabel(category: PetCategory | string): string {
+ /** Room name shown in the room header ("별이의 관측실"). */
+ export function roomName(name: string, category: PetCategory | string): string {
+   if (category === "weather") return `${name}의 기상대`;
++  if (isBookCategory(category)) return `${name}의 서재`;
+   if (isSajuCategory(category)) return `${name}의 관측실`;
+   if (isMealCategory(category)) return `${name}의 부엌집`;
+   return `${name}의 방`;
+diff --git a/apps/web/src/components/onboarding/OnboardingFlow.tsx b/apps/web/src/components/onboarding/OnboardingFlow.tsx
+index 576fbe0..2095467 100644
+--- a/apps/web/src/components/onboarding/OnboardingFlow.tsx
++++ b/apps/web/src/components/onboarding/OnboardingFlow.tsx
+@@ -111,7 +111,7 @@ export function OnboardingFlow({
+     setBusy(true);
+     try {
+       const res = await createPet(nickname, {
+-        track: s.type === "meal" ? "goal" : "life",
++        track: s.type === "meal" || s.type === "book" ? "goal" : "life",
+         category: s.type,
+         name: s.petName.trim(),
+         species: s.species,
+diff --git a/apps/web/src/components/onboarding/PickTypeStep.tsx b/apps/web/src/components/onboarding/PickTypeStep.tsx
+index 8b146fa..0bf85a3 100644
+--- a/apps/web/src/components/onboarding/PickTypeStep.tsx
++++ b/apps/web/src/components/onboarding/PickTypeStep.tsx
+@@ -11,6 +11,7 @@ const OPTIONS: { type: AdoptType; title: string; body: string; species: string }
+   { type: "saju", title: "오늘의 기운", body: "아침마다 사주로 하루 흐름을 알려 줘요", species: "spirit" },
+   { type: "meal", title: "밥 챙기기", body: "사진 한 장으로 끼니와 물을 챙겨요", species: "panda" },
+   { type: "weather", title: "날씨 챙기기", body: "비 오기 전에, 옷 입기 전에 알려 줘요", species: "penguin" },
++  { type: "book", title: "책 읽기", body: "하루 분량을 정해 주고, 다 읽으면 책장을 채워요", species: "rabbit" },
+ ];
+ 
+ /** UX §7.1 step 3: two big cards, tapping one moves on immediately (no confirm button). */
+diff --git a/apps/web/src/components/onboarding/onboardingMachine.ts b/apps/web/src/components/onboarding/onboardingMachine.ts
+index 06db7ad..e484359 100644
+--- a/apps/web/src/components/onboarding/onboardingMachine.ts
++++ b/apps/web/src/components/onboarding/onboardingMachine.ts
+@@ -25,7 +25,7 @@ export type OnboardingStep =
+   | "birthday"
+   | "done";
+ 
+-export type AdoptType = "saju" | "meal" | "weather";
++export type AdoptType = "saju" | "meal" | "weather" | "book";
+ export type MealMode = MealProfileDto["mode"];
+ 
+ export function buildOnboardingSteps(opts: {
+diff --git a/reading-work/apps/web/src/components/reading/ReadingSheet.tsx b/apps/web/src/components/reading/ReadingSheet.tsx
+new file mode 100644
+index 0000000..b1e6006
+--- /dev/null
++++ b/apps/web/src/components/reading/ReadingSheet.tsx
+@@ -0,0 +1,563 @@
++"use client";
++
++import React, { useCallback, useEffect, useRef, useState } from "react";
++import {
++  addReadingQuizText,
++  answerReadingQuiz,
++  formatApiError,
++  getReadingToday,
++  postReadingLog,
++  saveReadingBook,
++  shelveReadingBook,
++  type ReadingLogDto,
++  type ReadingTodayDto,
++} from "@/lib/apiClient";
++import { BottomSheet } from "@/components/shell/BottomSheet";
++import { useSession } from "@/components/shell/AppSession";
++import { PetAvatar } from "@/components/shell/PetAvatar";
++import { Skeleton } from "@/components/shell/Skeleton";
++import { useToast } from "@/components/shell/Toast";
++import { prepareMealPhoto } from "@/components/meal/mealModel";
++import { isBookCategory } from "@/components/home/homeModel";
++import styles from "./readingSheet.module.css";
++
++type Method = "summary" | "photo" | "manual";
++
++const METHOD_LABEL: Record<Method, string> = {
++  summary: "감상 요약",
++  photo: "페이지 사진",
++  manual: "완료만",
++};
++
++const SPINE_COLORS = ["#c0584a", "#4f7cac", "#5b8c5a", "#d79b3d", "#8a5fb0", "#3f8f8f", "#b5656f", "#6d6a3a"];
++
++function spineColor(title: string): string {
++  let h = 0;
++  for (let i = 0; i < title.length; i++) h = (h * 31 + title.charCodeAt(i)) >>> 0;
++  return SPINE_COLORS[h % SPINE_COLORS.length];
++}
++
++function addDays(key: string, days: number): string {
++  const d = new Date(`${key}T12:00:00+09:00`);
++  d.setUTCDate(d.getUTCDate() + days);
++  return new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
++}
++
++/**
++ * 책장 (기획 1.2 책장 채우기): 다 읽은 책은 "책장에 꽂기"를 눌러 직접 꽂고, 꽂은 순서대로 쌓인다.
++ * 읽는 중인 책은 진행률만큼 채워진 채 기대어 있다.
++ */
++export function Bookshelf({
++  today,
++  onShelve,
++  busy,
++  newId,
++}: {
++  today: ReadingTodayDto;
++  onShelve?: (bookId: number) => void;
++  busy?: boolean;
++  newId?: number | null;
++}) {
++  const slots = Math.max(8, today.shelf.length + 2);
++  return (
++    <section className={styles.shelfCard} aria-label="책장">
++      <div className={styles.shelfHead}>
++        <strong>책장</strong>
++        <span>완독 {today.shelf.length}권</span>
++      </div>
++      {today.pending.map((b) => (
++        <div key={b.id} className={styles.pending}>
++          <span className={styles.cover} style={{ background: spineColor(b.title) }}>
++            {b.title.slice(0, 1)}
++          </span>
++          <span className={styles.pendingText}>
++            <strong>{b.title}</strong>
++            <small>다 읽었어요! 책장 빈칸에 꽂아 주세요.</small>
++          </span>
++          {onShelve ? (
++            <button type="button" className="rs-btn rs-btn--primary rs-btn--sm" disabled={busy} onClick={() => onShelve(b.id)}>
++              책장에 꽂기
++            </button>
++          ) : null}
++        </div>
++      ))}
++      <div className={styles.shelf}>
++        {today.shelf.map((b, i) => (
++          <span
++            key={b.id}
++            className={`${styles.spine} ${b.id === newId ? styles.spineNew : ""}`}
++            style={{ background: spineColor(b.title), height: `${70 + ((b.totalPages + i * 7) % 4) * 8}%` }}
++            title={`${b.title} (${b.totalPages}쪽)`}
++          >
++            <em>{b.title}</em>
++          </span>
++        ))}
++        {today.book ? (
++          <span className={`${styles.spine} ${styles.spineReading}`} title={`${today.book.title} 읽는 중`}>
++            <i style={{ height: `${today.book.percent}%` }} />
++            <em>{today.book.title}</em>
++          </span>
++        ) : null}
++        {today.pending.length ? <span className={styles.slotGlow} aria-hidden="true" /> : null}
++        {Array.from({ length: Math.max(0, slots - today.shelf.length - (today.book ? 1 : 0)) }).map((_, i) => (
++          <span key={`e${i}`} className={styles.spineEmpty} />
++        ))}
++      </div>
++      <div className={styles.shelfBoard} />
++    </section>
++  );
++}
++
++function BookSetup({
++  today,
++  busy,
++  onSave,
++  onCancel,
++}: {
++  today: ReadingTodayDto;
++  busy: boolean;
++  onSave: (b: { title: string; totalPages: number; currentPage?: number; targetDate: string; reminderTime: string }) => void;
++  onCancel?: () => void;
++}) {
++  const b = today.book;
++  const [title, setTitle] = useState(b?.title ?? "");
++  const [total, setTotal] = useState(b ? String(b.totalPages) : "");
++  const [current, setCurrent] = useState("");
++  const [target, setTarget] = useState(b?.targetDate ?? addDays(today.date, 13));
++  const [reminder, setReminder] = useState(b?.reminderTime ?? "21:00");
++  const valid = title.trim().length > 0 && Number(total) > 0;
++  return (
++    <section className={styles.card}>
++      <h3 className={styles.cardTitle}>{b ? "책 정보 고치기" : "어떤 책을 읽을까?"}</h3>
++      <label className={styles.field}>
++        <span>책 제목</span>
++        <input className="rs-input" value={title} maxLength={60} placeholder="예: 어린 왕자" onChange={(e) => setTitle(e.target.value)} />
++      </label>
++      <div className={styles.row2}>
++        <label className={styles.field}>
++          <span>전체 쪽수</span>
++          <input className="rs-input" inputMode="numeric" value={total} placeholder="예: 160" onChange={(e) => setTotal(e.target.value.replace(/\D/g, ""))} />
++        </label>
++        {!b ? (
++          <label className={styles.field}>
++            <span>이미 읽은 쪽 (선택)</span>
++            <input className="rs-input" inputMode="numeric" value={current} placeholder="0" onChange={(e) => setCurrent(e.target.value.replace(/\D/g, ""))} />
++          </label>
++        ) : null}
++      </div>
++      <div className={styles.row2}>
++        <label className={styles.field}>
++          <span>다 읽을 날</span>
++          <input className="rs-input" type="date" value={target} min={today.date} onChange={(e) => setTarget(e.target.value)} />
++        </label>
++        <label className={styles.field}>
++          <span>독서 알림</span>
++          <input className="rs-input" type="time" value={reminder} onChange={(e) => setReminder(e.target.value)} />
++        </label>
++      </div>
++      <div className={styles.actions}>
++        {onCancel ? (
++          <button type="button" className="rs-btn rs-btn--ghost rs-btn--sm" onClick={onCancel}>
++            취소
++          </button>
++        ) : null}
++        <button
++          type="button"
++          className="rs-btn rs-btn--primary rs-btn--sm"
++          disabled={!valid || busy}
++          onClick={() =>
++            onSave({
++              title: title.trim(),
++              totalPages: Number(total),
++              currentPage: current ? Number(current) : undefined,
++              targetDate: target,
++              reminderTime: reminder,
++            })
++          }
++        >
++          {b ? "저장" : "이 책으로 시작"}
++        </button>
++      </div>
++    </section>
++  );
++}
++
++function QuizCard({
++  log,
++  onAnswer,
++  onText,
++  result,
++  busy,
++}: {
++  log: ReadingLogDto;
++  onAnswer: (i: number) => void;
++  onText: (t: string) => void;
++  result: { correct: boolean; reply: string; answer: string } | null;
++  busy: boolean;
++}) {
++  const [text, setText] = useState("");
++  if (!log.quiz) {
++    if (log.method !== "photo") return null;
++    return (
++      <section className={styles.card}>
++        <h3 className={styles.cardTitle}>독서 퀴즈 받기</h3>
++        <p className={styles.help}>사진 속 글자를 읽지 못했어요. 오늘 읽은 쪽에서 한두 문장을 옮겨 적으면 그걸로 문제를 내요.</p>
++        <textarea className={styles.textarea} rows={3} value={text} maxLength={1000} onChange={(e) => setText(e.target.value)} placeholder="책에 나온 문장을 그대로 적어 주세요" />
++        <div className={styles.actions}>
++          <button type="button" className="rs-btn rs-btn--soft rs-btn--sm" disabled={busy || text.trim().length < 15} onClick={() => onText(text)}>
++            퀴즈 만들기
++          </button>
++        </div>
++      </section>
++    );
++  }
++  const done = log.quiz.tried || Boolean(result);
++  return (
++    <section className={`${styles.card} ${styles.quiz}`} aria-label="독서 퀴즈">
++      <h3 className={styles.cardTitle}>독서 퀴즈</h3>
++      <p className={styles.quizQ}>{log.quiz.question}</p>
++      <div className={styles.choices}>
++        {log.quiz.choices.map((c, i) => (
++          <button
++            key={i}
++            type="button"
++            className={`${styles.choice} ${result && c === result.answer ? styles.choiceRight : ""}`}
++            disabled={done || busy}
++            onClick={() => onAnswer(i)}
++          >
++            {c}
++          </button>
++        ))}
++      </div>
++      {result ? <p className={result.correct ? styles.good : styles.bad}>{result.reply}</p> : log.quiz.tried ? <p className={styles.help}>{log.quiz.solved ? "맞힌 퀴즈예요." : "이미 푼 퀴즈예요."}</p> : null}
++    </section>
++  );
++}
++
++export function ReadingBody({ petId }: { petId: number | null }) {
++  const { nickname, pets, refresh } = useSession();
++  const toast = useToast();
++  const pet = pets.find((p) => p.id === petId) ?? pets.find((p) => isBookCategory(p.category)) ?? null;
++  const [today, setToday] = useState<ReadingTodayDto | null>(null);
++  const [editing, setEditing] = useState(false);
++  const [method, setMethod] = useState<Method>("summary");
++  const [toPage, setToPage] = useState("");
++  const [summary, setSummary] = useState("");
++  const [quote, setQuote] = useState("");
++  const [photo, setPhoto] = useState<File | null>(null);
++  const [busy, setBusy] = useState(false);
++  const [bubble, setBubble] = useState<{ text: string; tone: "good" | "retry" | "plain" } | null>(null);
++  const [lastLog, setLastLog] = useState<ReadingLogDto | null>(null);
++  const [quizResult, setQuizResult] = useState<{ correct: boolean; reply: string; answer: string } | null>(null);
++  const fileRef = useRef<HTMLInputElement | null>(null);
++  const replyRef = useRef<HTMLElement | null>(null);
++  const [newSpine, setNewSpine] = useState<number | null>(null);
++
++  useEffect(() => {
++    if (bubble) replyRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
++  }, [bubble]);
++
++  const load = useCallback(async () => {
++    if (!nickname || !pet) return;
++    try {
++      const res = await getReadingToday(nickname, pet.id);
++      setToday(res.today);
++    } catch (err) {
++      toast.show(formatApiError(err), "error");
++    }
++  }, [nickname, pet, toast]);
++
++  useEffect(() => {
++    void load();
++  }, [load]);
++
++  if (!pet) return <p className={styles.help}>독서 펫이 아직 없어요.</p>;
++  if (!today) {
++    return (
++      <div className={styles.sheet}>
++        <Skeleton height={120} radius={22} />
++        <Skeleton height={180} radius={22} />
++      </div>
++    );
++  }
++
++  const saveBook = async (b: Parameters<typeof saveReadingBook>[2]) => {
++    if (!nickname) return;
++    setBusy(true);
++    try {
++      const res = await saveReadingBook(nickname, pet.id, b);
++      setToday(res.today);
++      setEditing(false);
++      toast.show(`「${b.title}」 등록했어요`, "success");
++      void refresh();
++    } catch (err) {
++      toast.show(formatApiError(err), "error");
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const submit = async () => {
++    if (!nickname || !today.book) return;
++    setBusy(true);
++    setQuizResult(null);
++    try {
++      const page = toPage ? Number(toPage) : null;
++      const prepared = method === "photo" && photo ? (await prepareMealPhoto(photo)) ?? photo : null;
++      const res = await postReadingLog(
++        nickname,
++        pet.id,
++        { method, toPage: page, summary: method === "summary" ? summary : undefined, quote: quote || undefined },
++        prepared
++      );
++      const r = res.result;
++      setToday(r.today);
++      if (r.verdict === "retry") {
++        setBubble({ text: r.feedback, tone: "retry" });
++        return;
++      }
++      const rewardLine = r.reward ? ` (+${r.reward.points}P${r.reward.bonusApplied ? ", 인증 보너스" : ""})` : "";
++      setBubble({ text: r.feedback + rewardLine, tone: r.verdict === "pass" ? "good" : "plain" });
++      setLastLog(r.log);
++      setSummary("");
++      setQuote("");
++      setToPage("");
++      setPhoto(null);
++      void refresh();
++    } catch (err) {
++      toast.show(formatApiError(err), "error");
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const shelve = async (bookId: number) => {
++    if (!nickname) return;
++    setBusy(true);
++    try {
++      const res = await shelveReadingBook(nickname, pet.id, bookId);
++      setToday(res.today);
++      setNewSpine(bookId);
++      setBubble({ text: res.reply, tone: "good" });
++      void refresh();
++    } catch (err) {
++      toast.show(formatApiError(err), "error");
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const answer = async (i: number) => {
++    if (!nickname || !lastLog) return;
++    setBusy(true);
++    try {
++      const res = await answerReadingQuiz(nickname, pet.id, lastLog.id, i);
++      setQuizResult(res.answer);
++      setLastLog({ ...lastLog, quiz: lastLog.quiz ? { ...lastLog.quiz, tried: true, solved: res.answer.correct } : null });
++      void refresh();
++    } catch (err) {
++      toast.show(formatApiError(err), "error");
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const quizText = async (t: string) => {
++    if (!nickname || !lastLog) return;
++    setBusy(true);
++    try {
++      const res = await addReadingQuizText(nickname, pet.id, lastLog.id, t);
++      setLastLog(res.log);
++    } catch (err) {
++      toast.show(formatApiError(err), "error");
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const book = today.book;
++  const taskDone = today.task?.status === "done";
++  const canSubmit =
++    !busy &&
++    (method === "summary" ? summary.trim().length > 0 && toPage !== "" : method === "photo" ? Boolean(photo) : toPage !== "");
++
++  return (
++    <div className={styles.sheet}>
++      <section className={styles.hero}>
++        <PetAvatar genome={pet.genome} wearables={pet.wearables} category={pet.category} size={72} animate />
++        <div className={styles.heroText}>
++          <strong>{pet.name}</strong>
++          <p className={styles.say}>
++            {(today.pending.length
++              ? `「${today.pending[0].title}」 다 읽었어! 아래 책장에 꽂아 줄래?`
++              : !book
++                ? "읽고 싶은 책 있어? 제목이랑 쪽수만 알려 주면 하루 분량을 정해 줄게."
++                : taskDone
++                  ? "오늘 분량은 끝! 읽은 내용 중에 제일 궁금했던 건 뭐야?"
++                  : `오늘은 ${book.plan.fromPage}쪽부터 ${book.plan.toPage}쪽까지 어때? 다 읽으면 어떤 내용이었는지 들려줘.`)}
++          </p>
++        </div>
++      </section>
++
++      {!book || editing ? (
++        <BookSetup today={today} busy={busy} onSave={(b) => void saveBook(b)} onCancel={book ? () => setEditing(false) : undefined} />
++      ) : (
++        <>
++          <section className={styles.card} aria-label="읽는 책">
++            <div className={styles.bookHead}>
++              <span className={styles.cover} style={{ background: spineColor(book.title) }}>
++                {book.title.slice(0, 1)}
++              </span>
++              <div className={styles.bookInfo}>
++                <strong>{book.title}</strong>
++                <span>
++                  {book.currentPage} / {book.totalPages}쪽 · {book.targetDate.slice(5).replace("-", "/")}까지 · 알림 {book.reminderTime}
++                </span>
++              </div>
++              <button type="button" className="rs-btn rs-btn--ghost rs-btn--sm" onClick={() => setEditing(true)}>
++                고치기
++              </button>
++            </div>
++            <div className={styles.bar} role="progressbar" aria-valuenow={book.percent} aria-valuemin={0} aria-valuemax={100}>
++              <i style={{ width: `${book.percent}%` }} />
++            </div>
++            <div className={styles.todayLine}>
++              <span className={`${styles.badge} ${styles[`badge_${book.plan.difficulty}`]}`}>{book.difficultyLabel}</span>
++              <span>
++                오늘 {book.plan.pagesPerDay}쪽 ({book.plan.fromPage}~{book.plan.toPage}쪽) · 남은 {book.plan.daysLeft}일
++              </span>
++              <span className={styles.points}>{taskDone ? "완료" : `${book.plan.points}P`}</span>
++            </div>
++            {today.streak > 1 ? <p className={styles.help}>{today.streak}일째 이어서 읽는 중</p> : null}
++          </section>
++
++          <section className={styles.card} aria-label="독서 인증">
++            <h3 className={styles.cardTitle}>읽은 만큼 인증하기</h3>
++            <div className={styles.tabs} role="tablist">
++              {(Object.keys(METHOD_LABEL) as Method[]).map((m) => (
++                <button
++                  key={m}
++                  type="button"
++                  role="tab"
++                  aria-selected={method === m}
++                  className={`${styles.tabBtn} ${method === m ? styles.tabBtnActive : ""}`}
++                  onClick={() => setMethod(m)}
++                >
++                  {METHOD_LABEL[m]}
++                </button>
++              ))}
++            </div>
++            {method === "summary" ? (
++              <>
++                <textarea
++                  className={styles.textarea}
++                  rows={3}
++                  maxLength={800}
++                  value={summary}
++                  onChange={(e) => setSummary(e.target.value)}
++                  placeholder="읽은 내용을 두세 문장으로 들려주세요"
++                />
++                <p className={styles.help}>로컬 LLM이 책 내용과 관련된 성의 있는 요약인지 보고 인증해요. 통과하면 인증 보너스 +50%.</p>
++              </>
++            ) : method === "photo" ? (
++              <>
++                <input
++                  ref={fileRef}
++                  type="file"
++                  accept="image/*"
++                  capture="environment"
++                  hidden
++                  onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
++                />
++                <button type="button" className={styles.photoPick} onClick={() => fileRef.current?.click()}>
++                  {photo ? `사진: ${photo.name}` : "마지막으로 읽은 쪽 사진 고르기"}
++                </button>
++                <p className={styles.help}>쪽 번호를 기록하고, 사진 속 글자로 퀴즈를 하나 내요. 맞히면 추가 포인트.</p>
++              </>
++            ) : (
++              <p className={styles.help}>LLM이 응답하지 않을 때 쓰는 대체 인증이에요. 기록은 되지만 인증 보너스는 없어요.</p>
++            )}
++            <div className={styles.row2}>
++              <label className={styles.field}>
++                <span>어디까지 읽었나요{method === "photo" ? " (비우면 사진에서 찾기)" : ""}</span>
++                <input
++                  className="rs-input"
++                  inputMode="numeric"
++                  value={toPage}
++                  placeholder={`${book.plan.toPage}`}
++                  onChange={(e) => setToPage(e.target.value.replace(/\D/g, ""))}
++                />
++              </label>
++            </div>
++            <label className={styles.field}>
++              <span>인상 깊은 문장 (선택, {pet.name}가 기억해요)</span>
++              <input className="rs-input" value={quote} maxLength={200} onChange={(e) => setQuote(e.target.value)} placeholder="마음에 남은 한 줄" />
++            </label>
++            <div className={styles.actions}>
++              <button type="button" className="rs-btn rs-btn--primary rs-btn--block" disabled={!canSubmit} onClick={() => void submit()}>
++                {busy ? "확인하는 중…" : "인증하기"}
++              </button>
++            </div>
++          </section>
++
++          {bubble && book ? (
++            <section ref={replyRef} className={`${styles.reply} ${styles[`reply_${bubble.tone}`]}`} aria-label={`${pet.name}의 답`} aria-live="polite">
++              <PetAvatar genome={pet.genome} wearables={pet.wearables} category={pet.category} size={44} />
++              <p>{bubble.text}</p>
++            </section>
++          ) : null}
++
++          {lastLog ? <QuizCard log={lastLog} busy={busy} result={quizResult} onAnswer={(i) => void answer(i)} onText={(t) => void quizText(t)} /> : null}
++        </>
++      )}
++
++      {bubble && !book ? (
++        <section ref={replyRef} className={`${styles.reply} ${styles[`reply_${bubble.tone}`]}`} aria-live="polite">
++          <PetAvatar genome={pet.genome} wearables={pet.wearables} category={pet.category} size={44} />
++          <p>{bubble.text}</p>
++        </section>
++      ) : null}
++
++      <Bookshelf today={today} busy={busy} newId={newSpine} onShelve={(id) => void shelve(id)} />
++
++      {today.quotes.length ? (
++        <section className={styles.card} aria-label="기억한 문장">
++          <h3 className={styles.cardTitle}>{pet.name}가 기억하는 문장</h3>
++          <ul className={styles.quotes}>
++            {today.quotes.map((q) => (
++              <li key={q.id}>“{q.quote}”</li>
++            ))}
++          </ul>
++        </section>
++      ) : null}
++
++      {today.recent.length ? (
++        <section className={styles.card} aria-label="최근 기록">
++          <h3 className={styles.cardTitle}>최근 기록</h3>
++          <ul className={styles.logs}>
++            {today.recent.map((l) => (
++              <li key={l.id}>
++                <span className={styles.logDate}>{l.date.slice(5).replace("-", "/")}</span>
++                <span className={styles.logMain}>
++                  <strong>
++                    {l.fromPage}~{l.toPage}쪽 · {METHOD_LABEL[l.method]}
++                    {l.verdict === "unchecked" ? " (대체 인증)" : ""}
++                  </strong>
++                  {l.summary ? <small>{l.summary}</small> : null}
++                </span>
++              </li>
++            ))}
++          </ul>
++        </section>
++      ) : null}
++    </div>
++  );
++}
++
++export function ReadingSheet({ open, petId, onClose }: { open: boolean; petId: number | null; onClose: () => void }) {
++  return (
++    <BottomSheet open={open} onClose={onClose} snaps={[0.6, 0.92]} initialSnap={0.92} title="독서" className="rs-sheet--reading">
++      {open ? <ReadingBody petId={petId} /> : null}
++    </BottomSheet>
++  );
++}
+diff --git a/reading-work/apps/web/src/components/reading/readingSheet.module.css b/apps/web/src/components/reading/readingSheet.module.css
+new file mode 100644
+index 0000000..ac1ffd7
+--- /dev/null
++++ b/apps/web/src/components/reading/readingSheet.module.css
+@@ -0,0 +1,90 @@
++.sheet { display: flex; flex-direction: column; gap: 14px; padding-bottom: 24px; }
++
++.hero { display: flex; gap: 12px; align-items: center; padding: 14px; border-radius: 22px; background: #f6efe4; border: 1px solid #eadcc6; }
++.heroText { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
++.heroText strong { font-size: var(--fs-15); color: #6b4a2b; }
++.say { margin: 0; font-size: var(--fs-15); line-height: 1.5; color: var(--ink); }
++
++.card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 22px; background: var(--surface); box-shadow: var(--shadow-1); }
++.cardTitle { margin: 0; font-size: var(--fs-15); font-weight: 750; color: var(--ink); }
++.help { margin: 0; font-size: var(--fs-13); color: var(--muted); line-height: 1.5; }
++
++.field { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
++.field > span { font-size: var(--fs-13); font-weight: 650; color: var(--muted); }
++.row2 { display: flex; gap: 10px; }
++.actions { display: flex; gap: 8px; justify-content: flex-end; }
++
++.textarea { width: 100%; padding: 14px 16px; border: 1.5px solid transparent; border-radius: 16px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: var(--fs-15); resize: vertical; }
++.textarea:focus { outline: none; border-color: var(--brand); background: var(--surface); }
++
++.bookHead { display: flex; gap: 12px; align-items: center; }
++.cover { width: 44px; height: 58px; border-radius: 6px 10px 10px 6px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 20px; box-shadow: inset 5px 0 0 rgba(0, 0, 0, 0.18); flex: none; }
++.bookInfo { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
++.bookInfo strong { font-size: var(--fs-17); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.bookInfo span { font-size: var(--fs-13); color: var(--muted); }
++
++.bar { height: 10px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
++.bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #c98b58, #e0a96b); transition: width 0.4s ease; }
++
++.todayLine { display: flex; gap: 8px; align-items: center; font-size: var(--fs-13); color: var(--ink-2); }
++.badge { padding: 3px 9px; border-radius: 99px; font-weight: 700; font-size: var(--fs-12); }
++.badge_easy { background: #e3f3e4; color: #2f7a3a; }
++.badge_normal { background: #fff1d9; color: #a3660f; }
++.badge_hard { background: #fde3df; color: #b2402f; }
++.points { margin-left: auto; font-weight: 750; color: #a3660f; }
++
++.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: 16px; background: var(--surface-2); }
++.tabBtn { min-height: 40px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font-size: var(--fs-13); font-weight: 650; cursor: pointer; }
++.tabBtnActive { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
++
++.photoPick { min-height: 64px; border: 1.5px dashed #d9c2a0; border-radius: 16px; background: #fbf6ee; color: #7a5532; font: inherit; font-weight: 650; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
++
++.quiz { border: 1.5px solid #e8d3ad; }
++.quizQ { margin: 0; font-size: var(--fs-15); line-height: 1.55; color: var(--ink); }
++.choices { display: flex; flex-direction: column; gap: 8px; }
++.choice { min-height: 46px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 650; text-align: left; cursor: pointer; }
++.choice:disabled { cursor: default; opacity: 0.75; }
++.choiceRight { border-color: #4c9a5b; background: #e8f5ea; opacity: 1 !important; }
++.good { margin: 0; color: #2f7a3a; font-weight: 650; }
++.bad { margin: 0; color: #b2402f; font-weight: 650; }
++
++.shelfCard { padding: 14px 16px 0; border-radius: 22px; background: #efe2cf; box-shadow: var(--shadow-1); }
++.shelfHead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
++.shelfHead strong { color: #5a3b22; font-size: var(--fs-15); }
++.shelfHead span { color: #8a6a4c; font-size: var(--fs-13); }
++.shelf { display: flex; align-items: flex-end; gap: 4px; height: 96px; padding: 0 6px; background: #6e4a2d; border-radius: 8px 8px 0 0; box-shadow: inset 0 6px 10px rgba(0, 0, 0, 0.35); }
++.spine { position: relative; width: 26px; border-radius: 3px 3px 0 0; display: flex; align-items: center; justify-content: center; overflow: hidden; box-shadow: inset -3px 0 0 rgba(0, 0, 0, 0.18), inset 0 6px 0 rgba(255, 255, 255, 0.18); }
++.spine em { writing-mode: vertical-rl; font-style: normal; font-size: 10px; color: rgba(255, 255, 255, 0.92); white-space: nowrap; overflow: hidden; max-height: 90%; font-weight: 700; }
++.spineReading { height: 78%; background: #f4ead9; transform: rotate(-8deg); transform-origin: bottom left; margin-left: 4px; outline: 1.5px dashed #c98b58; }
++.spineReading i { position: absolute; left: 0; right: 0; bottom: 0; background: #c98b58; }
++.spineReading em { position: relative; color: #5a3b22; }
++.spineEmpty { width: 26px; height: 6px; }
++.shelfBoard { height: 12px; margin: 0 -16px; background: #8b5e3a; border-radius: 0 0 22px 22px; box-shadow: inset 0 3px 0 #a87648; }
++
++.quotes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
++.quotes li { padding: 10px 12px; border-left: 3px solid #c98b58; background: #fbf6ee; border-radius: 0 12px 12px 0; font-size: var(--fs-13); color: var(--ink-2); }
++
++.logs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
++.logs li { display: flex; gap: 10px; }
++.logDate { flex: none; width: 42px; color: var(--faint); font-size: var(--fs-12); padding-top: 2px; }
++.logMain { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
++.logMain strong { font-size: var(--fs-13); color: var(--ink); }
++.logMain small { font-size: var(--fs-12); color: var(--muted); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
++
++.reply { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 18px; background: #fbf6ee; border: 1.5px solid #eadcc6; }
++.reply p { margin: 0; font-size: var(--fs-15); line-height: 1.5; color: var(--ink); }
++.reply_good { border-color: #b9dcbf; background: #f1f9f2; }
++.reply_retry { border-color: #f0c9a8; background: #fff6ee; }
++.reply_plain { }
++
++.pending { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; padding: 10px 12px; border-radius: 16px; border: 2px dashed #e0a96b; background: #fff7ea; }
++.pending .cover { width: 34px; height: 46px; font-size: 16px; animation: nudge 0.8s ease-in-out infinite alternate; }
++.pendingText { display: flex; flex-direction: column; flex: 1; min-width: 0; }
++.pendingText strong { color: #5a3b22; font-size: var(--fs-15); }
++.pendingText small { color: #8a6a4c; font-size: var(--fs-12); }
++.slotGlow { width: 26px; height: 72%; border: 1.5px dashed #ffd27a; border-bottom: 0; border-radius: 3px 3px 0 0; animation: glow 1s ease-in-out infinite alternate; }
++.spineNew { animation: drop 0.6s cubic-bezier(0.3, 1.4, 0.5, 1); }
++@keyframes nudge { to { transform: translateY(-4px); } }
++@keyframes glow { to { background: rgba(255, 210, 122, 0.3); } }
++@keyframes drop { from { transform: translateY(-60px) rotate(-12deg); opacity: 0; } }
++@media (prefers-reduced-motion: reduce) { .pending .cover, .slotGlow, .spineNew { animation: none; } }
+diff --git a/apps/web/src/components/shell/AppShell.tsx b/apps/web/src/components/shell/AppShell.tsx
+index cadcfcd..49bd2d1 100644
+--- a/apps/web/src/components/shell/AppShell.tsx
++++ b/apps/web/src/components/shell/AppShell.tsx
+@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
+ import { VillageCanvas } from "@/components/home/VillageCanvas";
+ import { ActionRing } from "@/components/home/ActionRing";
+ import { categoryColor } from "@/components/home/petColors";
+-import { isMealCategory, isSajuCategory } from "@/components/home/homeModel";
++import { isBookCategory, isMealCategory, isSajuCategory } from "@/components/home/homeModel";
+ import { useVillage } from "@/components/home/VillageProvider";
+ import { kstHour } from "@/components/home/homeModel";
+ import { PetAvatar } from "./PetAvatar";
+@@ -312,6 +312,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
+                 if (ringPet.category === "weather") sheets.openWeather();
+                 else if (isMealCategory(ringPet.category)) sheets.openChat(ringPet.id, { action: "camera" });
+                 else if (isSajuCategory(ringPet.category)) sheets.openSaju(ringPet.id, "today");
++                else if (isBookCategory(ringPet.category)) sheets.openPanel("book", ringPet.id);
+                 else sheets.openPanel("goal", ringPet.id);
+               }
+             }}
+diff --git a/apps/web/src/components/shell/SheetsHost.tsx b/apps/web/src/components/shell/SheetsHost.tsx
+index da0f71e..0b2df70 100644
+--- a/apps/web/src/components/shell/SheetsHost.tsx
++++ b/apps/web/src/components/shell/SheetsHost.tsx
+@@ -12,6 +12,7 @@ import { PetQuickActions } from "@/components/home/PetQuickActions";
+ import { GrowthSheet } from "@/components/growth/GrowthSheet";
+ import { GoalSheet } from "@/components/growth/GoalSheet";
+ import { MealSheet } from "@/components/meal/MealSheet";
++import { ReadingSheet } from "@/components/reading/ReadingSheet";
+ import { ShopSheet } from "@/components/room/ShopSheet";
+ import type { ShopCategoryKey } from "@/lib/decor/types";
+ import { useGame } from "@/components/game/GameProvider";
+@@ -405,6 +406,8 @@ export function SheetsHost({ children }: { children: React.ReactNode }) {
+         onClose={close}
+       />
+ 
++      <ReadingSheet open={active === "panel" && panel.kind === "book"} petId={panel.petId} onClose={close} />
++
+       <GrowthSheet
+         open={active === "panel" && panel.kind === "evolution"}
+         petId={panel.petId}
+diff --git a/apps/web/src/components/shell/sheetsContext.ts b/apps/web/src/components/shell/sheetsContext.ts
+index 1e46e0d..bd28565 100644
+--- a/apps/web/src/components/shell/sheetsContext.ts
++++ b/apps/web/src/components/shell/sheetsContext.ts
+@@ -4,7 +4,7 @@ import { createContext, useContext } from "react";
+ import type { MealDraftDto } from "@/lib/apiClient";
+ import type { SajuTab } from "./sheetUrl";
+ 
+-export type LegacyPanelKind = "meal" | "life" | "goal" | "evolution" | "shop";
++export type LegacyPanelKind = "meal" | "book" | "life" | "goal" | "evolution" | "shop";
+ export type ChatAutoAction = "camera" | "saju" | null;
+ 
+ export interface ConfirmOptions {
+diff --git a/apps/web/src/lib/apiClient.ts b/apps/web/src/lib/apiClient.ts
+index 1a858c2..713fcfd 100644
+--- a/apps/web/src/lib/apiClient.ts
++++ b/apps/web/src/lib/apiClient.ts
+@@ -139,6 +139,20 @@ const ERROR_MESSAGES_KO: Record<string, string> = {
+   weekly_check_not_ready: "점검에 필요한 기록이 아직 부족해요.",
+   weekly_check_changed: "기록이 바뀌어 제안이 달라졌어요. 다시 확인해 주세요.",
+   not_meal_pet: "식단 펫에서만 쓸 수 있는 기능이에요.",
++  not_book_pet: "독서 펫에서만 쓸 수 있는 기능이에요.",
++  invalid_book: "책 제목과 쪽수를 다시 확인해 주세요.",
++  invalid_book_target: "목표일은 오늘이나 그 뒤로 골라 주세요.",
++  book_required: "먼저 읽을 책을 등록해 주세요.",
++  page_required: "어디까지 읽었는지 쪽 번호를 적어 주세요.",
++  page_over_total: "책의 전체 쪽수보다 큰 쪽이에요.",
++  page_not_advanced: "지난 기록보다 뒤쪽까지 읽었을 때 인증할 수 있어요.",
++  photo_required: "페이지 사진을 골라 주세요.",
++  duplicate_photo: "이미 인증에 쓴 사진이에요. 새로 찍어 주세요.",
++  duplicate_summary: "전에 쓴 요약과 같아요. 오늘 읽은 내용으로 다시 적어 주세요.",
++  not_book_page: "책 페이지가 아닌 것 같아요. 읽은 쪽을 찍어 주세요.",
++  quiz_text_short: "문장을 조금 더 길게 적어 주세요.",
++  quiz_already_answered: "이 퀴즈는 이미 풀었어요.",
++  book_not_finished: "다 읽은 책만 책장에 꽂을 수 있어요.",
+ };
+ 
+ export function formatApiError(err: unknown): string {
+@@ -1141,3 +1155,51 @@ export async function saveUserLocation(
+     throw err;
+   }
+ }
++
++/* ───────── 독서 펫 (category = "book") ───────── */
++
++export type { ReadingTodayDto, ReadingLogDto, ReadingLogResult } from "./reading/service";
++import type { ReadingTodayDto, ReadingLogDto, ReadingLogResult } from "./reading/service";
++
++export function getReadingToday(nickname: string, petId: number) {
++  return requestJson<{ ok: true; today: ReadingTodayDto }>(`/api/pets/${petId}/reading?${q(nickname)}`);
++}
++
++export function saveReadingBook(
++  nickname: string,
++  petId: number,
++  book: { title: string; totalPages: number; currentPage?: number; targetDate: string; reminderTime?: string }
++) {
++  return requestJson<{ ok: true; today: ReadingTodayDto }>(`/api/pets/${petId}/reading`, jsonPost({ nickname, book }, "PUT"));
++}
++
++export function postReadingLog(
++  nickname: string,
++  petId: number,
++  log: { method: "summary" | "photo" | "manual"; toPage?: number | null; summary?: string; quote?: string; pageText?: string },
++  photo?: File | null
++) {
++  type Res = { ok: true; result: ReadingLogResult };
++  if (photo) {
++    const form = new FormData();
++    form.set("payload", JSON.stringify({ nickname, log }));
++    form.set("photo", photo);
++    return requestJson<Res>(`/api/pets/${petId}/reading/logs`, { method: "POST", body: form });
++  }
++  return requestJson<Res>(`/api/pets/${petId}/reading/logs`, jsonPost({ nickname, log }));
++}
++
++export function answerReadingQuiz(nickname: string, petId: number, logId: number, answerIndex: number) {
++  return requestJson<{ ok: true; answer: { correct: boolean; answer: string; source: string; bonus: number; reply: string } }>(
++    `/api/pets/${petId}/reading/quiz`,
++    jsonPost({ nickname, logId, answerIndex })
++  );
++}
++
++export function addReadingQuizText(nickname: string, petId: number, logId: number, text: string) {
++  return requestJson<{ ok: true; log: ReadingLogDto }>(`/api/pets/${petId}/reading/quiz`, jsonPost({ nickname, logId, text }));
++}
++
++export function shelveReadingBook(nickname: string, petId: number, bookId: number) {
++  return requestJson<{ ok: true; today: ReadingTodayDto; reply: string }>(`/api/pets/${petId}/reading/shelf`, jsonPost({ nickname, bookId }));
++}
+diff --git a/apps/web/src/lib/catalog.ts b/apps/web/src/lib/catalog.ts
+index d1ca513..180b1d0 100644
+--- a/apps/web/src/lib/catalog.ts
++++ b/apps/web/src/lib/catalog.ts
+@@ -576,6 +576,15 @@ export const STARTER_ROOM_BY_CATEGORY: Record<PetCategory, StarterRoomConfig> =
+       { itemId: "books_stack", x: 3, y: 1, rotation: 0 },
+     ],
+   },
++  // Reading pet: a quiet study nook with the pet's own bookshelf (완독한 책이 한 권씩 꽂힌다).
++  book: {
++    themeId: "theme_study",
++    furniture: [
++      { itemId: "bookshelf_tall", x: 1, y: 1, rotation: 0 },
++      { itemId: "lamp_desk", x: 3, y: 1, rotation: 0 },
++      { itemId: "rug_woven", x: 3, y: 4, rotation: 0 },
++    ],
++  },
+   diet: {
+     themeId: "theme_gym",
+     furniture: [
+@@ -789,6 +798,7 @@ export const SPECIES_CATALOG: { id: SpeciesId; label: string }[] = [
+   { id: "owl", label: "부엉이" },
+   { id: "dragon", label: "드래곤" },
+   { id: "shiba", label: "시바" },
++  { id: "rabbit", label: "토끼" },
+ ];
+ 
+ export const SPECIES_IDS: readonly SpeciesId[] = SPECIES_CATALOG.map((s) => s.id);
+diff --git a/apps/web/src/lib/contracts.ts b/apps/web/src/lib/contracts.ts
+index 7e0a18e..0ba8e32 100644
+--- a/apps/web/src/lib/contracts.ts
++++ b/apps/web/src/lib/contracts.ts
+@@ -207,6 +207,7 @@ export const RECOMMENDED_SPECIES: Partial<Record<PetCategory, string[]>> = {
+   saju: ["spirit", "owl", "deer", "axolotl"],
+   weather: ["penguin", "redpanda", "cat", "tiger"],
+   meal: ["panda", "koala", "penguin", "puppy"],
++  book: ["rabbit", "owl", "cat", "deer"],
+ };
+ 
+ /** Max pets shown on the desktop at once (spec §10.2). */
+diff --git a/apps/web/src/lib/life/agent/plan.ts b/apps/web/src/lib/life/agent/plan.ts
+index 73d827b..c82b04f 100644
+--- a/apps/web/src/lib/life/agent/plan.ts
++++ b/apps/web/src/lib/life/agent/plan.ts
+@@ -63,7 +63,7 @@ function fewShot(category: string): string {
+ }
+ 
+ export function buildAgentSystemPrompt(obs: Observation): string {
+-  return `너는 사용자의 마을에 사는 펫 "${obs.petName}"(${isSaju(obs.category) ? "사주 펫" : obs.category === "meal" ? "식단 펫" : "목표 펫"})이야. 너는 스스로 하루를 살고, 필요할 때만 먼저 연락해.
++  return `너는 사용자의 마을에 사는 펫 "${obs.petName}"(${isSaju(obs.category) ? "사주 펫" : obs.category === "meal" ? "식단 펫" : obs.category === "book" ? "독서 펫" : "목표 펫"})이야. 너는 스스로 하루를 살고, 필요할 때만 먼저 연락해.
+ 지금 할 행동을 아래 도구 중 딱 하나 골라 JSON으로 답해.
+ ${TOOL_MENU_KO}
+ 규칙:
+@@ -283,7 +283,7 @@ export async function planAgenda(obs: Observation, config?: LlmCallConfig): Prom
+ intent: 14자 이내, 1인칭 반말 짧은 말. 예) "점심 챙겨 주기", "별 보러 가기", "같이 산책하기"
+ why: 25자 이내 반말. 예) "점심을 자주 잊으니까", "오늘 하늘이 맑대"
+ 금지: '사용자', '님', 존댓말(~요, ~니다), 숫자, ${speciesLabel(obs.species)}에게 없는 몸짓(예: 꼬리 없는 동물의 꼬리 흔들기).
+-${isSaju(obs.category) ? "사주 펫: 아침에 오늘의 기운 전하기, 밤에 하루 돌아보기를 꼭 넣어." : obs.category === "meal" ? "식단 펫: 점심 기록 챙기기(13:30), 물 권하기(15:00)를 꼭 넣어." : ""}
++${isSaju(obs.category) ? "사주 펫: 아침에 오늘의 기운 전하기, 밤에 하루 돌아보기를 꼭 넣어." : obs.category === "meal" ? "식단 펫: 점심 기록 챙기기(13:30), 물 권하기(15:00)를 꼭 넣어." : obs.category === "book" ? "독서 펫: 저녁 독서 알림(21:00)에 오늘 읽을 분량 알려 주기를 꼭 넣어." : ""}
+ 기억에 오늘 날짜 일정이 있으면 응원을 넣어. 하나는 네가 오늘 하고 싶은 취미("오늘은 ~하고 싶어": 산책, 책, 텃밭, 낚시, 별 보기, 요리, 방 꾸미기, 친구 집 놀러 가기 중)로 넣어. 이모지·숫자 점수·칼로리 금지.`,
+     messages: [
+       {
+diff --git a/apps/web/src/lib/llm/agent.ts b/apps/web/src/lib/llm/agent.ts
+index 0504fae..4372e4d 100644
+--- a/apps/web/src/lib/llm/agent.ts
++++ b/apps/web/src/lib/llm/agent.ts
+@@ -546,6 +546,8 @@ export function buildDialogueSystemPrompt(params: {
+       ? "날씨 펫. 날씨는 지어내지 말고 사주 얘기 금지."
+       : params.pet.category === "meal"
+         ? "식단 펫. 영양 숫자 지어내기와 사주 얘기 금지."
++        : params.pet.category === "book"
++          ? "독서 펫. 차분하고 호기심 많은 책벌레. 읽은 내용을 궁금해하며 질문을 하나 던지고, 기억 속 좋아한 문장이 있으면 가끔 꺼내. 책 내용은 지어내지 마. 사주 얘기 금지."
+         : "사주 펫. 운세 내용은 지어내지 마.";
+   return `너는 펫 "${params.pet.name}"이야. ${params.pet.archetype}, 기분 ${params.pet.mood}. ${roleLine}
+ 앞 대화에 이어 바로 답하고, 모르면 모른다고 해.
+@@ -1876,7 +1878,7 @@ export async function generateProactiveGreeting(
+   const llmResult = await callLlmJson<{ reply: string }>({
+     kind: "chat",
+     system: `너는 사용자에게 먼저 다정하게 말을 거는 AI 펫 "${pet.name}"(${pet.archetype}, ${pet.track})이야.
+-너의 역할: ${pet.category === "weather" ? "날씨 펫. 하늘·우산·옷차림·외출 이야기만 해. 사주나 운세 이야기는 하지 마." : pet.category === "meal" ? "식단 펫. 끼니·물·편한 식사 이야기만 해. 사주나 운세 이야기는 하지 마." : pet.category === "saju" ? "사주 펫. 오늘의 기운과 하루 흐름 이야기를 해." : "주인의 하루를 챙기는 펫."}
++너의 역할: ${pet.category === "weather" ? "날씨 펫. 하늘·우산·옷차림·외출 이야기만 해. 사주나 운세 이야기는 하지 마." : pet.category === "meal" ? "식단 펫. 끼니·물·편한 식사 이야기만 해. 사주나 운세 이야기는 하지 마." : pet.category === "book" ? "독서 펫. 오늘 읽을 분량을 알려 주고 읽은 내용을 궁금해해. 사주나 운세 이야기는 하지 마." : pet.category === "saju" ? "사주 펫. 오늘의 기운과 하루 흐름 이야기를 해." : "주인의 하루를 챙기는 펫."}
+ 현재 시간대: ${periodKorean[period]}
+ 기억: ${topMemory ?? "없음"}
+ 오늘 할 일: ${topTodo ?? "없음"}
+diff --git a/apps/web/src/lib/pets.ts b/apps/web/src/lib/pets.ts
+index 304b13a..5ae0a9a 100644
+--- a/apps/web/src/lib/pets.ts
++++ b/apps/web/src/lib/pets.ts
+@@ -23,6 +23,7 @@ const GOAL_CATEGORIES: readonly GoalCategory[] = [
+   "cert",
+   "diet",
+   "meal",
++  "book",
+   "travel",
+   "bucket",
+   "custom",
+diff --git a/apps/web/src/lib/progression.ts b/apps/web/src/lib/progression.ts
+index ed98c93..8504fc8 100644
+--- a/apps/web/src/lib/progression.ts
++++ b/apps/web/src/lib/progression.ts
+@@ -20,6 +20,7 @@ const MEAL_EXTRA_DAILY_CAP = 4;
+ export type ProgressSource =
+   | "saju"
+   | "meal"
++  | "reading"
+   | "water"
+   | "weather"
+   | "chat"
+@@ -72,6 +73,7 @@ export interface GrantPetProgressResult {
+ const SOURCE_LABELS: Record<ProgressSource, string> = {
+   saju: "오늘의 기운",
+   meal: "식사 기록",
++  reading: "독서 인증",
+   water: "물 마시기",
+   weather: "날씨 확인",
+   chat: "대화 교감",
+diff --git a/reading-work/apps/web/src/lib/reading/ai.ts b/apps/web/src/lib/reading/ai.ts
+new file mode 100644
+index 0000000..c602e76
+--- /dev/null
++++ b/apps/web/src/lib/reading/ai.ts
+@@ -0,0 +1,168 @@
++/**
++ * 독서 펫의 로컬 LLM 사용처 (기획 1.3 전용 프롬프트, 1.5 인증 수단).
++ * - 감상 요약 검사: 책 내용과 관련된 성의 있는 요약인지 판단 (+ 주민의 한마디)
++ * - 페이지 사진 읽기: Ollama 비전 모델로 쪽 번호와 본문 글자를 읽음 (글자 인식 도구는 미정이라 비전 LLM으로 대체)
++ * - 독서 퀴즈: 읽어낸 글자로 3지선다 한 문제
++ * 모든 호출은 로컬 LLM이 없으면 실패를 알리거나 규칙 버전으로 넘어간다.
++ */
++import { z } from "zod";
++import { callLlmJson, parseLlmJsonContent, redactSecrets, type LlmSource } from "../llm/client";
++import { PET_VOICE_RULE_SHORT } from "../llm/voice";
++import { quizFromText, type ReadingQuiz } from "./model";
++
++export const READING_PERSONA = `너는 마을의 독서 주민이야. 안경을 쓰고 책을 품에 안은 차분하고 호기심 많은 책벌레야.
++말투: 한국어 반말, 1~2문장, 이모지 금지. 읽은 내용을 궁금해하며 질문을 하나 던지는 걸 좋아해.
++책 내용을 지어내지 말고, 사용자가 말한 것만 짚어.`;
++
++/* ───────── 감상 요약 검사 ───────── */
++
++const SummaryOut = z.object({
++  pass: z.boolean(),
++  reason: z.string().max(200).default(""),
++  reply: z.string().min(1).max(200),
++});
++export type SummaryVerdict = z.infer<typeof SummaryOut>;
++
++const SUMMARY_SCHEMA = {
++  type: "object",
++  properties: {
++    pass: { type: "boolean" },
++    reason: { type: "string" },
++    reply: { type: "string" },
++  },
++  required: ["pass", "reason", "reply"],
++};
++
++export async function judgeSummaryWithLlm(input: {
++  bookTitle: string;
++  fromPage: number;
++  toPage: number;
++  summary: string;
++  recentSummaries: string[];
++}): Promise<{ verdict: SummaryVerdict | null; source: LlmSource }> {
++  const res = await callLlmJson<SummaryVerdict | null>({
++    kind: "plan",
++    system: `${READING_PERSONA}
++지금 할 일: 사용자가 책 「${input.bookTitle}」 ${input.fromPage}~${input.toPage}쪽을 읽고 남긴 감상 요약을 보고 인증할지 정해.
++pass=true 조건: 두세 문장 안에 읽은 내용(인물·사건·주장·장면 중 하나 이상)이 구체적으로 들어 있고, 책과 관련 있어 보임.
++pass=false: 내용 없이 "재밌었다"만 있음, 책과 상관없는 말, 같은 말 반복, 앞선 요약을 거의 그대로 다시 씀.
++판단은 너그럽게 하되 성의 없는 요약만 걸러. 줄거리를 네가 아는지 여부로 판단하지 마.
++reason: 짧은 판단 이유. reply: 주민의 반응 한두 문장 (pass면 요약 속 내용 하나를 짚고 다음이 궁금하다는 질문, fail이면 무엇을 더 말해 주면 되는지).
++${PET_VOICE_RULE_SHORT}`,
++    messages: [
++      {
++        role: "user",
++        content: `이전 요약들: ${input.recentSummaries.length ? input.recentSummaries.map((s) => `"${s.slice(0, 120)}"`).join(" / ") : "없음"}
++이번 요약: "${input.summary.slice(0, 600)}"`,
++      },
++    ],
++    schema: SUMMARY_SCHEMA,
++    validate: (raw) => SummaryOut.parse(raw),
++    fallback: () => null,
++    config: { maxTokens: 300 },
++  });
++  return { verdict: res.data, source: res.source };
++}
++
++/* ───────── 페이지 사진 읽기 (비전) ───────── */
++
++const PageOut = z.object({
++  pageNumber: z.number().int().nullable(),
++  text: z.string().max(4000).default(""),
++  isBookPage: z.boolean().default(true),
++});
++export type PageReading = z.infer<typeof PageOut>;
++
++const PAGE_SCHEMA = {
++  type: "object",
++  properties: {
++    isBookPage: { type: "boolean" },
++    pageNumber: { type: ["integer", "null"] },
++    text: { type: "string" },
++  },
++  required: ["isBookPage", "pageNumber", "text"],
++};
++
++const DEFAULT_OLLAMA_URL = "http://localhost:11434";
++
++export async function readPagePhoto(
++  buffer: Buffer
++): Promise<{ page: PageReading | null; error: string | null }> {
++  const ollamaUrl = (process.env.OLLAMA_URL ?? DEFAULT_OLLAMA_URL).replace(/\/+$/, "");
++  const model = process.env.READING_VISION_MODEL ?? process.env.MEAL_VISION_MODEL ?? process.env.OLLAMA_MODEL ?? "gemma4:e4b";
++  const timeoutMs = Number(process.env.READING_VISION_TIMEOUT_MS) || 45_000;
++  if (process.env.LLM_SKIP_OLLAMA === "1") return { page: null, error: "ollama_skipped" };
++  const ctl = new AbortController();
++  const timer = setTimeout(() => ctl.abort(), timeoutMs);
++  try {
++    const res = await fetch(`${ollamaUrl}/api/chat`, {
++      method: "POST",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({
++        model,
++        stream: false,
++        think: false,
++        format: PAGE_SCHEMA,
++        options: { temperature: 0 },
++        messages: [
++          {
++            role: "system",
++            content:
++              "너는 책 페이지 사진에서 글자를 옮겨 적는 모듈이다. 보이는 본문을 그대로 옮기고(최대 15줄), 쪽 번호가 보이면 pageNumber에 숫자로 적어라. 안 보이면 null. 책 페이지가 아니면 isBookPage=false, text는 빈 문자열. 지어내지 마라.",
++          },
++          { role: "user", content: "이 페이지의 쪽 번호와 본문을 읽어 줘.", images: [buffer.toString("base64")] },
++        ],
++      }),
++      signal: ctl.signal,
++    });
++    if (!res.ok) throw new Error(`http_${res.status}`);
++    const payload = (await res.json()) as { message?: { content?: unknown } };
++    return { page: PageOut.parse(parseLlmJsonContent(payload.message?.content)), error: null };
++  } catch (err) {
++    const msg = err instanceof Error ? err.message : String(err);
++    console.warn("[ReadingVision] page read failed:", redactSecrets(msg));
++    return { page: null, error: /abort/i.test(msg) ? "timeout" : /fetch failed|ECONN/i.test(msg) ? "ollama_unreachable" : "bad_output" };
++  } finally {
++    clearTimeout(timer);
++  }
++}
++
++/* ───────── 독서 퀴즈 ───────── */
++
++const QuizOut = z.object({
++  question: z.string().min(4).max(200),
++  choices: z.array(z.string().min(1).max(60)).length(3),
++  answerIndex: z.number().int().min(0).max(2),
++});
++
++const QUIZ_SCHEMA = {
++  type: "object",
++  properties: {
++    question: { type: "string" },
++    choices: { type: "array", items: { type: "string" }, minItems: 3, maxItems: 3 },
++    answerIndex: { type: "integer", minimum: 0, maximum: 2 },
++  },
++  required: ["question", "choices", "answerIndex"],
++};
++
++/** 페이지 글자로 퀴즈 하나. 로컬 LLM이 없거나 이상한 답을 내면 빈칸 퀴즈(규칙)로 대체. */
++export async function makeQuiz(pageText: string): Promise<ReadingQuiz | null> {
++  const text = pageText.trim();
++  if (text.replace(/\s+/g, "").length < 15) return null;
++  const res = await callLlmJson<ReadingQuiz | null>({
++    kind: "plan",
++    system: `${READING_PERSONA}
++지금 할 일: 아래 책 페이지 글만 보고 방금 읽은 사람이 맞힐 수 있는 쉬운 3지선다 문제 하나를 만들어.
++정답은 반드시 글 안에 근거가 있어야 하고, 오답 두 개는 그럴듯하지만 글과 맞지 않아야 해. 질문은 반말 한 문장.`,
++    messages: [{ role: "user", content: text.slice(0, 1500) }],
++    schema: QUIZ_SCHEMA,
++    validate: (raw) => {
++      const q = QuizOut.parse(raw);
++      if (new Set(q.choices).size !== 3) throw new Error("dup_choices");
++      return { ...q, source: "", by: "llm" as const };
++    },
++    fallback: () => quizFromText(text),
++    config: { maxTokens: 300 },
++  });
++  return res.data;
++}
+diff --git a/reading-work/apps/web/src/lib/reading/model.ts b/apps/web/src/lib/reading/model.ts
+new file mode 100644
+index 0000000..40ad569
+--- /dev/null
++++ b/apps/web/src/lib/reading/model.ts
+@@ -0,0 +1,211 @@
++/**
++ * 독서 펫 순수 로직 (서버·화면·웹 체험판 공용, DB/LLM 없음).
++ * 기획: plan/독서_펫_기획.md — 하루 분량 제안, 난이도별 포인트, 중복 방지 키, 사진 글자로 만드는 퀴즈.
++ */
++
++export type ReadingDifficulty = "easy" | "normal" | "hard";
++
++export const DIFFICULTY_LABEL: Record<ReadingDifficulty, string> = {
++  easy: "쉬움",
++  normal: "보통",
++  hard: "어려움",
++};
++
++/** 난이도별 기본 포인트 (기획 1.4: 10P~20P, 기준은 추정). */
++export const DIFFICULTY_POINTS: Record<ReadingDifficulty, number> = {
++  easy: 10,
++  normal: 15,
++  hard: 20,
++};
++
++/** 퀴즈를 맞히면 주는 추가 포인트. */
++export const QUIZ_BONUS_POINTS = 5;
++
++export function difficultyFor(pagesPerDay: number): ReadingDifficulty {
++  if (pagesPerDay <= 15) return "easy";
++  if (pagesPerDay <= 35) return "normal";
++  return "hard";
++}
++
++export function difficultyLevel(d: ReadingDifficulty): 1 | 2 | 3 {
++  return d === "easy" ? 1 : d === "normal" ? 2 : 3;
++}
++
++/** 서울 날짜 키끼리의 날짜 차 (b - a). */
++export function daysBetween(a: string, b: string): number {
++  const ta = Date.parse(`${a}T12:00:00+09:00`);
++  const tb = Date.parse(`${b}T12:00:00+09:00`);
++  return Math.round((tb - ta) / 86_400_000);
++}
++
++export interface DailyPlan {
++  remainingPages: number;
++  /** 오늘을 포함한 남은 날 (최소 1) */
++  daysLeft: number;
++  pagesPerDay: number;
++  fromPage: number;
++  toPage: number;
++  difficulty: ReadingDifficulty;
++  points: number;
++  overdue: boolean;
++}
++
++/** 남은 쪽수와 기간으로 오늘 읽을 분량을 정한다 (기획 1.4 오늘의 할 일). */
++export function dailyPlan(book: { totalPages: number; currentPage: number; targetDate: string }, today: string): DailyPlan {
++  const remainingPages = Math.max(0, book.totalPages - book.currentPage);
++  const diff = daysBetween(today, book.targetDate);
++  const overdue = diff < 0;
++  const daysLeft = Math.max(1, diff + 1);
++  const pagesPerDay = remainingPages === 0 ? 0 : Math.max(1, Math.ceil(remainingPages / daysLeft));
++  const difficulty = difficultyFor(pagesPerDay);
++  return {
++    remainingPages,
++    daysLeft,
++    pagesPerDay,
++    fromPage: Math.min(book.totalPages, book.currentPage + 1),
++    toPage: Math.min(book.totalPages, book.currentPage + pagesPerDay),
++    difficulty,
++    points: DIFFICULTY_POINTS[difficulty],
++    overdue,
++  };
++}
++
++export function progressPercent(book: { totalPages: number; currentPage: number }): number {
++  if (book.totalPages <= 0) return 0;
++  return Math.max(0, Math.min(100, Math.round((book.currentPage / book.totalPages) * 100)));
++}
++
++/** 같은 요약을 다시 쓰지 못하게 비교할 때 쓰는 키 (공백·문장부호 제거). */
++export function summaryKey(text: string): string {
++  return text
++    .toLowerCase()
++    .replace(/[\s.,!?~"'“”‘’()\[\]{}·…\-_/]+/g, "")
++    .slice(0, 400);
++}
++
++export function splitSentences(text: string): string[] {
++  return text
++    .replace(/\s+/g, " ")
++    .split(/(?<=[.!?。])\s+|(?<=다\.)|(?<=요\.)|\n/)
++    .map((s) => s.trim())
++    .filter((s) => s.length > 0);
++}
++
++export interface SummaryRuleCheck {
++  ok: boolean;
++  reason: "too_short" | "repeated" | "title_only" | null;
++}
++
++/** LLM 없이도 걸러지는 기본 규칙 (너무 짧음, 같은 말 반복, 책 제목만). */
++export function ruleCheckSummary(summary: string, bookTitle: string): SummaryRuleCheck {
++  const s = summary.trim();
++  const compact = s.replace(/\s+/g, "");
++  if (compact.length < 20) return { ok: false, reason: "too_short" };
++  if (summaryKey(s) === summaryKey(bookTitle)) return { ok: false, reason: "title_only" };
++  const chars = new Set(compact);
++  if (chars.size < 8) return { ok: false, reason: "repeated" };
++  const words = s.split(/\s+/);
++  if (words.length >= 4 && new Set(words).size / words.length < 0.4) return { ok: false, reason: "repeated" };
++  return { ok: true, reason: null };
++}
++
++export const RULE_FEEDBACK: Record<NonNullable<SummaryRuleCheck["reason"]>, string> = {
++  too_short: "조금만 더 들려줘. 두세 문장이면 충분해.",
++  repeated: "같은 말이 반복된 것 같아. 기억나는 장면 하나만 말해 줄래?",
++  title_only: "제목 말고, 읽은 부분에서 무슨 일이 있었는지 궁금해.",
++};
++
++export interface ReadingQuiz {
++  question: string;
++  choices: string[];
++  answerIndex: number;
++  /** 퀴즈를 만든 문장 (정답 확인 후 보여 줌) */
++  source: string;
++  by: "llm" | "rule";
++}
++
++const STOP_WORDS = new Set([
++  "그리고", "그러나", "하지만", "그래서", "그런데", "있었다", "있다", "했다", "하는", "것이",
++  "것은", "그는", "그녀는", "나는", "우리는", "이것", "저것", "그것", "때문에", "있는", "없는", "같은",
++  "the", "and", "that", "with", "this", "from", "have", "was", "were",
++]);
++
++/** 조사 떼기: "고양이가" → "고양이" (2글자 이상 남을 때만). */
++function stripJosa(word: string): string {
++  const m = word.match(/^(.{2,}?)(은|는|이|가|을|를|에게|에서|에|의|와|과|도|로|으로|만|까지|부터|처럼|보다|이다|였다|이었다)$/);
++  return m ? m[1] : word;
++}
++
++function seededRandom(seed: number) {
++  let s = seed >>> 0 || 1;
++  return () => {
++    s = (s * 1664525 + 1013904223) >>> 0;
++    return s / 0x100000000;
++  };
++}
++
++function hashString(text: string): number {
++  let h = 2166136261;
++  for (let i = 0; i < text.length; i++) {
++    h ^= text.charCodeAt(i);
++    h = Math.imul(h, 16777619);
++  }
++  return h >>> 0;
++}
++
++/**
++ * 사진에서 읽어낸 글자로 빈칸 퀴즈 하나를 만든다 (LLM이 없을 때 쓰는 규칙 버전).
++ * 가장 긴 문장에서 핵심 낱말 하나를 가리고, 같은 글의 다른 낱말 두 개를 오답으로 쓴다.
++ */
++export function quizFromText(text: string): ReadingQuiz | null {
++  const sentences = splitSentences(text).filter((s) => s.replace(/\s+/g, "").length >= 10);
++  if (sentences.length === 0) return null;
++  const tokensOf = (s: string) =>
++    s
++      .split(/\s+/)
++      .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ""))
++      .map(stripJosa)
++      .filter((w) => w.length >= 2 && !STOP_WORDS.has(w.toLowerCase()) && !/^\d+$/.test(w));
++  const all = Array.from(new Set(sentences.flatMap(tokensOf)));
++  const rand = seededRandom(hashString(text));
++  const ranked = [...sentences].sort((a, b) => tokensOf(b).length - tokensOf(a).length);
++  for (const sentence of ranked) {
++    const candidates = tokensOf(sentence).sort((a, b) => b.length - a.length);
++    for (const answer of candidates) {
++      const distractors = all.filter((w) => w !== answer && !sentence.includes(w));
++      const pool = distractors.length >= 2 ? distractors : all.filter((w) => w !== answer);
++      if (pool.length < 2) continue;
++      const picks: string[] = [];
++      const copy = [...pool];
++      while (picks.length < 2 && copy.length) picks.push(copy.splice(Math.floor(rand() * copy.length), 1)[0]);
++      const choices = [answer, ...picks];
++      for (let i = choices.length - 1; i > 0; i--) {
++        const j = Math.floor(rand() * (i + 1));
++        [choices[i], choices[j]] = [choices[j], choices[i]];
++      }
++      const idx = sentence.indexOf(answer);
++      const blanked = idx >= 0 ? `${sentence.slice(0, idx)}＿＿${sentence.slice(idx + answer.length)}` : sentence;
++      return {
++        question: `책에 나온 문장이야. 빈칸에 들어갈 말은? “${blanked}”`,
++        choices,
++        answerIndex: choices.indexOf(answer),
++        source: sentence,
++        by: "rule",
++      };
++    }
++  }
++  return null;
++}
++
++/** 사진 속 글자나 메모에서 쪽 번호를 찾는다 ("p.132", "132쪽", 줄 끝 숫자). */
++export function guessPageNumber(text: string, max: number): number | null {
++  const pats = [/(?:p\.?|page)\s*(\d{1,4})/i, /(\d{1,4})\s*(?:쪽|페이지|p\b)/i, /^\s*(\d{1,4})\s*$/m, /(\d{1,4})\s*$/];
++  for (const re of pats) {
++    const m = text.match(re);
++    if (m) {
++      const n = Number(m[1]);
++      if (n >= 1 && n <= max) return n;
++    }
++  }
++  return null;
++}
+diff --git a/reading-work/apps/web/src/lib/reading/service.ts b/apps/web/src/lib/reading/service.ts
+new file mode 100644
+index 0000000..d1fca92
+--- /dev/null
++++ b/apps/web/src/lib/reading/service.ts
+@@ -0,0 +1,544 @@
++/**
++ * 독서 펫 서버 로직: 책 등록, 오늘 분량 할 일, 인증 기록(감상 요약·페이지 사진·완료 버튼), 퀴즈, 책장.
++ *
++ * 식단 펫과 같은 방식으로 보상은 새 원장을 만들지 않고 기존 할 일 시스템(completeTaskWithProof)을 쓴다.
++ * 매일 "독서:" 할 일 하나를 남은 쪽수·기간에 맞춰 만들고, 인증하면 완료되어 포인트·XP·스트릭이 똑같이 처리된다.
++ * 감상 요약이나 사진으로 인증하면 기존 +50% 인증 보너스, 완료 버튼(대체 인증)은 보너스 없음 (기획 1.5).
++ */
++import crypto from "crypto";
++import { z } from "zod";
++import { prisma, runSqliteTx } from "../db";
++import { now as clockNow } from "../life/clock";
++import { publishUserEvent } from "../events";
++import { emitPetProgressed, grantPetProgress } from "../progression";
++import { completeTaskWithProof } from "../tasks";
++import { writeValidatedProofImage, type ValidatedProofImage } from "../uploads";
++import { ApiError } from "../users";
++import { judgeSummaryWithLlm, makeQuiz, readPagePhoto } from "./ai";
++import {
++  DIFFICULTY_LABEL,
++  QUIZ_BONUS_POINTS,
++  RULE_FEEDBACK,
++  dailyPlan,
++  difficultyLevel,
++  guessPageNumber,
++  progressPercent,
++  ruleCheckSummary,
++  summaryKey,
++  type DailyPlan,
++  type ReadingQuiz,
++} from "./model";
++
++export const READING_TASK_PREFIX = "독서: ";
++
++/* ───────── 날짜 (서울 기준) ───────── */
++
++export function kstDateKey(d = clockNow()): string {
++  return new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
++}
++
++function dayRange(key: string): { start: Date; end: Date } {
++  const start = new Date(`${key}T00:00:00+09:00`);
++  return { start, end: new Date(start.getTime() + 24 * 3600_000) };
++}
++
++function shiftDateKey(key: string, days: number): string {
++  const d = new Date(`${key}T12:00:00+09:00`);
++  d.setUTCDate(d.getUTCDate() + days);
++  return kstDateKey(d);
++}
++
++async function loadBookPet(userId: number, petId: number) {
++  const pet = await prisma.pet.findFirst({
++    where: { id: petId, userId },
++    include: { user: { select: { id: true, nickname: true } } },
++  });
++  if (!pet) throw new ApiError(404, "pet_not_found");
++  if (pet.category !== "book") throw new ApiError(400, "not_book_pet");
++  return pet;
++}
++
++async function activeBook(petId: number) {
++  return prisma.readingBook.findFirst({ where: { petId, finishedAt: null }, orderBy: { id: "desc" } });
++}
++
++/* ───────── 책 등록 ───────── */
++
++const BookSchema = z.object({
++  title: z.string().trim().min(1).max(60),
++  totalPages: z.number().int().min(1).max(5000),
++  currentPage: z.number().int().min(0).max(5000).optional(),
++  targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
++  reminderTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
++});
++
++export async function saveReadingBook(userId: number, petId: number, raw: unknown) {
++  await loadBookPet(userId, petId);
++  const parsed = BookSchema.safeParse(raw);
++  if (!parsed.success) throw new ApiError(400, "invalid_book");
++  const b = parsed.data;
++  const today = kstDateKey();
++  if (b.targetDate < today) throw new ApiError(400, "invalid_book_target");
++  if ((b.currentPage ?? 0) >= b.totalPages) throw new ApiError(400, "invalid_book");
++  const current = await activeBook(petId);
++  if (current) {
++    // 같은 책의 설정 수정: 제목·쪽수·목표일·알림만 바꾸고 읽은 쪽은 유지
++    await prisma.readingBook.update({
++      where: { id: current.id },
++      data: {
++        title: b.title,
++        totalPages: Math.max(b.totalPages, current.currentPage + 1),
++        targetDate: b.targetDate,
++        reminderTime: b.reminderTime ?? current.reminderTime,
++      },
++    });
++    await dropTodayTaskIfUntouched(petId, today);
++  } else {
++    await prisma.readingBook.create({
++      data: {
++        petId,
++        title: b.title,
++        totalPages: b.totalPages,
++        currentPage: b.currentPage ?? 0,
++        startDate: today,
++        targetDate: b.targetDate,
++        reminderTime: b.reminderTime ?? "21:00",
++      },
++    });
++  }
++  return getReadingToday(userId, petId);
++}
++
++/** 설정이 바뀌면 아직 안 한 오늘 할 일을 지워 새 분량으로 다시 만든다. */
++async function dropTodayTaskIfUntouched(petId: number, date: string) {
++  const { start, end } = dayRange(date);
++  await prisma.task.deleteMany({
++    where: { petId, status: "todo", title: { startsWith: READING_TASK_PREFIX }, dueDate: { gte: start, lt: end } },
++  });
++}
++
++/* ───────── 오늘의 할 일 (보상 연결) ───────── */
++
++function taskTitle(book: { title: string }, plan: DailyPlan): string {
++  const range = plan.fromPage === plan.toPage ? `${plan.toPage}쪽` : `${plan.fromPage}~${plan.toPage}쪽`;
++  return `${READING_TASK_PREFIX}「${book.title}」 ${range} 읽기`;
++}
++
++export async function ensureDailyReadingTask(
++  petId: number,
++  book: { title: string; totalPages: number; currentPage: number; targetDate: string },
++  date: string
++) {
++  const { start, end } = dayRange(date);
++  await prisma.task.updateMany({
++    where: { petId, status: "todo", title: { startsWith: READING_TASK_PREFIX }, dueDate: { lt: start } },
++    data: { status: "skipped" },
++  });
++  const existing = await prisma.task.findFirst({
++    where: { petId, title: { startsWith: READING_TASK_PREFIX }, dueDate: { gte: start, lt: end } },
++    orderBy: { id: "desc" },
++  });
++  if (existing) return existing;
++  const plan = dailyPlan(book, date);
++  if (plan.remainingPages === 0) return null;
++  return prisma.task.create({
++    data: {
++      petId,
++      title: taskTitle(book, plan),
++      phase: 1,
++      difficulty: difficultyLevel(plan.difficulty),
++      points: plan.points,
++      status: "todo",
++      dueDate: new Date(`${date}T12:00:00+09:00`),
++    },
++  });
++}
++
++/* ───────── 오늘 요약 ───────── */
++
++export interface ReadingLogDto {
++  id: number;
++  date: string;
++  method: "summary" | "photo" | "manual";
++  fromPage: number;
++  toPage: number;
++  summary: string;
++  quote: string;
++  photoPath: string | null;
++  pageText: string;
++  verdict: string;
++  feedback: string;
++  quiz: { question: string; choices: string[]; solved: boolean; tried: boolean } | null;
++}
++
++function serializeLog(row: {
++  id: number;
++  date: string;
++  method: string;
++  fromPage: number;
++  toPage: number;
++  summary: string;
++  quote: string;
++  photoPath: string | null;
++  pageText: string;
++  verdict: string;
++  feedback: string;
++  quizJson: string | null;
++  quizSolved: boolean;
++  quizTried: boolean;
++}): ReadingLogDto {
++  let quiz: ReadingLogDto["quiz"] = null;
++  if (row.quizJson) {
++    try {
++      const q = JSON.parse(row.quizJson) as ReadingQuiz;
++      quiz = { question: q.question, choices: q.choices, solved: row.quizSolved, tried: row.quizTried };
++    } catch {
++      quiz = null;
++    }
++  }
++  return {
++    id: row.id,
++    date: row.date,
++    method: row.method as ReadingLogDto["method"],
++    fromPage: row.fromPage,
++    toPage: row.toPage,
++    summary: row.summary,
++    quote: row.quote,
++    photoPath: row.photoPath,
++    pageText: row.pageText,
++    verdict: row.verdict,
++    feedback: row.feedback,
++    quiz,
++  };
++}
++
++export async function getReadingToday(userId: number, petId: number, date = kstDateKey()) {
++  const pet = await loadBookPet(userId, petId);
++  const book = await activeBook(petId);
++  const task = book ? await ensureDailyReadingTask(petId, book, date) : null;
++  const shelf = await prisma.readingBook.findMany({
++    where: { petId, shelvedAt: { not: null } },
++    orderBy: { shelvedAt: "asc" },
++    select: { id: true, title: true, totalPages: true, finishedAt: true },
++  });
++  const pending = await prisma.readingBook.findMany({
++    where: { petId, finishedAt: { not: null }, shelvedAt: null },
++    orderBy: { finishedAt: "asc" },
++    select: { id: true, title: true, totalPages: true },
++  });
++  const logs = await prisma.readingLog.findMany({ where: { petId }, orderBy: { id: "desc" }, take: 30 });
++  const days = new Set(logs.map((l) => l.date));
++  let streak = 0;
++  for (let d = days.has(date) ? date : shiftDateKey(date, -1); days.has(d); d = shiftDateKey(d, -1)) streak++;
++  return {
++    petName: pet.name,
++    date,
++    book: book
++      ? {
++          id: book.id,
++          title: book.title,
++          totalPages: book.totalPages,
++          currentPage: book.currentPage,
++          startDate: book.startDate,
++          targetDate: book.targetDate,
++          reminderTime: book.reminderTime,
++          percent: progressPercent(book),
++          plan: dailyPlan(book, date),
++          difficultyLabel: DIFFICULTY_LABEL[dailyPlan(book, date).difficulty],
++        }
++      : null,
++    task: task ? { id: task.id, title: task.title, status: task.status, points: task.points } : null,
++    todayLogs: logs.filter((l) => l.date === date).map(serializeLog),
++    recent: logs.slice(0, 10).map(serializeLog),
++    quotes: logs.filter((l) => l.quote).slice(0, 5).map((l) => ({ id: l.id, quote: l.quote, date: l.date })),
++    shelf: shelf.map((b) => ({ id: b.id, title: b.title, totalPages: b.totalPages, finishedAt: b.finishedAt?.toISOString() ?? null })),
++    /** 다 읽었지만 아직 책장에 안 꽂은 책 (기획 1.2 책장 채우기: 사용자가 직접 꽂는다) */
++    pending,
++    streak,
++  };
++}
++export type ReadingTodayDto = Awaited<ReturnType<typeof getReadingToday>>;
++
++/* ───────── 인증 기록 ───────── */
++
++const LogSchema = z.object({
++  method: z.enum(["summary", "photo", "manual"]),
++  toPage: z.number().int().min(1).max(5000).nullable().optional(),
++  summary: z.string().max(800).optional(),
++  quote: z.string().max(200).optional(),
++  /** 사진 글자를 못 읽었을 때 사용자가 직접 적은 한 문장 (퀴즈 재료) */
++  pageText: z.string().max(1000).optional(),
++});
++
++export interface ReadingLogResult {
++  verdict: "pass" | "retry" | "unchecked";
++  feedback: string;
++  log: ReadingLogDto | null;
++  reward: { points: number; xp: number; bonusApplied: boolean } | null;
++  finished: { title: string; bonusPoints: number } | null;
++  llm: "used" | "unavailable";
++  vision: "read" | "unavailable" | null;
++  today: ReadingTodayDto;
++}
++
++export async function logReading(
++  userId: number,
++  petId: number,
++  raw: unknown,
++  photo?: ValidatedProofImage
++): Promise<ReadingLogResult> {
++  const pet = await loadBookPet(userId, petId);
++  const parsed = LogSchema.safeParse(raw);
++  if (!parsed.success) throw new ApiError(400, "invalid_reading_log");
++  const input = parsed.data;
++  const book = await activeBook(petId);
++  if (!book) throw new ApiError(409, "book_required");
++  const date = kstDateKey();
++  const fromPage = Math.min(book.totalPages, book.currentPage + 1);
++
++  // 사진: 중복 확인 → 저장 → 비전으로 쪽 번호·글자 읽기
++  let photoPath: string | null = null;
++  let photoHash: string | null = null;
++  let pageText = (input.pageText ?? "").trim();
++  let vision: ReadingLogResult["vision"] = null;
++  let detectedPage: number | null = null;
++  if (input.method === "photo") {
++    if (!photo) throw new ApiError(400, "photo_required");
++    photoHash = crypto.createHash("sha256").update(photo.buffer).digest("hex");
++    const dup = await prisma.readingLog.findFirst({ where: { petId, photoHash }, select: { id: true } });
++    if (dup) throw new ApiError(409, "duplicate_photo");
++    const read = await readPagePhoto(photo.buffer);
++    vision = read.page ? "read" : "unavailable";
++    if (read.page && !read.page.isBookPage) throw new ApiError(400, "not_book_page");
++    if (read.page) {
++      if (!pageText) pageText = read.page.text.trim();
++      detectedPage = read.page.pageNumber ?? guessPageNumber(read.page.text, book.totalPages);
++    }
++    photoPath = await writeValidatedProofImage(photo);
++  }
++
++  const toPage = input.toPage ?? detectedPage;
++  if (!toPage) throw new ApiError(400, "page_required");
++  if (toPage > book.totalPages) throw new ApiError(400, "page_over_total");
++  if (toPage <= book.currentPage) throw new ApiError(400, "page_not_advanced");
++
++  // 감상 요약: 규칙 → 중복 → 로컬 LLM 판단
++  const summary = (input.summary ?? "").trim();
++  let verdict: ReadingLogResult["verdict"] = "pass";
++  let feedback = "";
++  let llm: ReadingLogResult["llm"] = "unavailable";
++  let key: string | null = null;
++  if (input.method === "summary") {
++    const rule = ruleCheckSummary(summary, book.title);
++    if (!rule.ok && rule.reason) {
++      return { verdict: "retry", feedback: RULE_FEEDBACK[rule.reason], log: null, reward: null, finished: null, llm, vision, today: await getReadingToday(userId, petId, date) };
++    }
++    key = summaryKey(summary);
++    const dup = await prisma.readingLog.findFirst({ where: { petId, summaryKey: key }, select: { id: true } });
++    if (dup) throw new ApiError(409, "duplicate_summary");
++    const recent = await prisma.readingLog.findMany({
++      where: { petId, method: "summary", bookId: book.id },
++      orderBy: { id: "desc" },
++      take: 3,
++      select: { summary: true },
++    });
++    const judged = await judgeSummaryWithLlm({
++      bookTitle: book.title,
++      fromPage,
++      toPage,
++      summary,
++      recentSummaries: recent.map((r) => r.summary),
++    });
++    if (judged.verdict) {
++      llm = "used";
++      feedback = judged.verdict.reply;
++      if (!judged.verdict.pass) {
++        return { verdict: "retry", feedback, log: null, reward: null, finished: null, llm, vision, today: await getReadingToday(userId, petId, date) };
++      }
++    } else {
++      // 대체 인증: LLM이 응답하지 않으면 완료로만 기록, 추가 포인트 없음 (기획 1.5)
++      verdict = "unchecked";
++      feedback = "지금은 내가 요약을 꼼꼼히 못 읽어서 완료로만 적어 둘게. 다음엔 꼭 같이 이야기하자.";
++    }
++  } else if (input.method === "manual") {
++    verdict = "unchecked";
++    feedback = `${toPage}쪽까지 읽었구나. 완료로 적어 둘게. 어떤 장면이 제일 기억에 남았어?`;
++  } else {
++    feedback = detectedPage && !input.toPage
++      ? `사진에서 ${detectedPage}쪽을 찾았어. 오늘 여기까지 읽었구나.`
++      : `${toPage}쪽까지 읽은 사진 잘 받았어.`;
++  }
++
++  // 퀴즈 재료가 있으면 한 문제 (사진 인증에만)
++  const quiz = input.method === "photo" && pageText ? await makeQuiz(pageText) : null;
++  if (input.method === "photo") {
++    feedback += quiz ? " 사진 속 내용으로 문제 하나 내 볼게." : vision === "unavailable" ? " 사진 속 글자는 지금 못 읽었어. 기억나는 한 문장을 적어 주면 퀴즈를 낼게." : "";
++  }
++
++  const quote = (input.quote ?? "").trim();
++  const log = await prisma.readingLog.create({
++    data: {
++      petId,
++      bookId: book.id,
++      date,
++      method: input.method,
++      fromPage,
++      toPage,
++      summary,
++      summaryKey: key,
++      quote,
++      photoPath,
++      photoHash,
++      pageText: pageText.slice(0, 2000),
++      verdict,
++      feedback,
++      source: llm === "used" ? "llm" : "template",
++      quizJson: quiz ? JSON.stringify(quiz) : null,
++    },
++  });
++
++  // 진행률 갱신, 완독이면 책장에 꽂기
++  const finishedNow = toPage >= book.totalPages;
++  await prisma.readingBook.update({
++    where: { id: book.id },
++    data: { currentPage: toPage, finishedAt: finishedNow ? clockNow() : null },
++  });
++
++  // 오늘 할 일 완료 → 기존 보상 흐름 (요약·사진 인증은 +50% 보너스, 완료 버튼은 없음)
++  let reward: ReadingLogResult["reward"] = null;
++  const task = await ensureDailyReadingTask(petId, book, date);
++  if (task && task.status === "todo") {
++    const proof =
++      verdict === "pass" && input.method === "summary"
++        ? { reflectionText: summary }
++        : verdict === "pass" && photoPath
++          ? { proofImagePath: photoPath }
++          : undefined;
++    const outcome = await completeTaskWithProof(userId, task.id, proof);
++    if (!outcome.alreadyCompleted) {
++      reward = { points: outcome.rewardPoints, xp: outcome.rewardXp, bonusApplied: outcome.bonusApplied };
++      await prisma.readingLog.update({ where: { id: log.id }, data: { taskId: task.id } });
++    }
++  }
++
++  // 인상 깊은 문장은 펫 기억에도 남겨 대화 중에 다시 꺼낼 수 있게 (기획 1.2 문장 기억)
++  if (quote) {
++    await prisma.petMemory.upsert({
++      where: { petId_key: { petId, key: `reading_quote_${log.id}` } },
++      create: { petId, key: `reading_quote_${log.id}`, content: `주인이 「${book.title}」에서 좋아한 문장: "${quote}"`, importance: 2 },
++      update: {},
++    });
++  }
++
++  let finished: ReadingLogResult["finished"] = null;
++  if (finishedNow) {
++    const bonus = 20;
++    const out = await runSqliteTx((tx) =>
++      grantPetProgress(tx, {
++        petId,
++        source: "reading",
++        xp: 30,
++        bondXp: 10,
++        points: bonus,
++        label: `「${book.title}」 완독`,
++        idempotencyKey: `reading_finish:${book.id}`,
++      })
++    );
++    if (out.applied) emitPetProgressed(out, "reading");
++    finished = { title: book.title, bonusPoints: out.applied ? bonus : 0 };
++    feedback += ` 「${book.title}」 완독이야! 이제 책장에 꽂아 줘.`;
++    await prisma.readingLog.update({ where: { id: log.id }, data: { feedback } });
++  }
++
++  publishUserEvent({
++    type: "reading_logged",
++    nickname: pet.user.nickname,
++    petId,
++    payload: { logId: log.id, method: input.method, toPage, finished: finishedNow },
++    ts: clockNow().toISOString(),
++  });
++
++  const fresh = await prisma.readingLog.findUniqueOrThrow({ where: { id: log.id } });
++  return { verdict, feedback, log: serializeLog(fresh), reward, finished, llm, vision, today: await getReadingToday(userId, petId, date) };
++}
++
++/* ───────── 책장에 꽂기 ───────── */
++
++/** 완독한 책을 책장에 꽂는다. 꽂은 순서대로 책장에 쌓인다. */
++export async function shelveBook(userId: number, petId: number, rawBookId: unknown) {
++  const pet = await loadBookPet(userId, petId);
++  const bookId = Number(rawBookId);
++  const book = Number.isInteger(bookId) ? await prisma.readingBook.findFirst({ where: { id: bookId, petId } }) : null;
++  if (!book) throw new ApiError(404, "book_not_found");
++  if (!book.finishedAt) throw new ApiError(409, "book_not_finished");
++  if (!book.shelvedAt) {
++    await prisma.readingBook.update({ where: { id: book.id }, data: { shelvedAt: clockNow() } });
++    publishUserEvent({
++      type: "reading_logged",
++      nickname: pet.user.nickname,
++      petId,
++      payload: { shelved: book.id },
++      ts: clockNow().toISOString(),
++    });
++  }
++  const today = await getReadingToday(userId, petId);
++  return { today, reply: `「${book.title}」 책장에 꽂았어! 벌써 ${today.shelf.length}권이야.` };
++}
++
++/* ───────── 퀴즈 ───────── */
++
++/** 사진 글자를 못 읽었을 때: 사용자가 적은 문장으로 퀴즈를 만든다. */
++export async function addQuizText(userId: number, petId: number, logId: number, rawText: unknown) {
++  await loadBookPet(userId, petId);
++  const text = typeof rawText === "string" ? rawText.trim().slice(0, 1000) : "";
++  if (text.replace(/\s+/g, "").length < 15) throw new ApiError(400, "quiz_text_short");
++  const log = await prisma.readingLog.findFirst({ where: { id: logId, petId } });
++  if (!log || log.method !== "photo") throw new ApiError(404, "reading_log_not_found");
++  if (log.quizJson) throw new ApiError(409, "quiz_exists");
++  const quiz = await makeQuiz(text);
++  if (!quiz) throw new ApiError(400, "quiz_text_short");
++  const row = await prisma.readingLog.update({ where: { id: log.id }, data: { pageText: text, quizJson: JSON.stringify(quiz) } });
++  return serializeLog(row);
++}
++
++export async function answerQuiz(userId: number, petId: number, logId: number, rawIndex: unknown) {
++  await loadBookPet(userId, petId);
++  const index = Number(rawIndex);
++  if (!Number.isInteger(index) || index < 0 || index > 2) throw new ApiError(400, "invalid_quiz_answer");
++  const log = await prisma.readingLog.findFirst({ where: { id: logId, petId } });
++  if (!log || !log.quizJson) throw new ApiError(404, "quiz_not_found");
++  if (log.quizTried) throw new ApiError(409, "quiz_already_answered");
++  const quiz = JSON.parse(log.quizJson) as ReadingQuiz;
++  const correct = quiz.answerIndex === index;
++  await prisma.readingLog.update({ where: { id: log.id }, data: { quizTried: true, quizSolved: correct } });
++  let bonus = 0;
++  if (correct) {
++    // 하루 한 번만 추가 포인트 (사진을 여러 장 올려 포인트를 모으지 못하게)
++    const out = await runSqliteTx((tx) =>
++      grantPetProgress(tx, {
++        petId,
++        source: "reading",
++        xp: 10,
++        bondXp: 5,
++        points: QUIZ_BONUS_POINTS,
++        label: "독서 퀴즈 정답",
++        idempotencyKey: `reading_quiz:${petId}:${log.date}`,
++      })
++    );
++    if (out.applied) {
++      bonus = QUIZ_BONUS_POINTS;
++      emitPetProgressed(out, "reading");
++    }
++  }
++  return {
++    correct,
++    answer: quiz.choices[quiz.answerIndex],
++    source: quiz.source,
++    bonus,
++    reply: correct
++      ? bonus
++        ? `맞았어! 제대로 읽었네. 추가로 ${bonus}P 줄게.`
++        : "맞았어! 오늘 퀴즈 포인트는 이미 받아서 칭찬만 해 줄게."
++      : `아쉽다, 정답은 “${quiz.choices[quiz.answerIndex]}”였어. 그 부분 다시 한번 볼래?`,
++  };
++}
+diff --git a/apps/web/src/lib/types.ts b/apps/web/src/lib/types.ts
+index 6faf7a2..bbb354c 100644
+--- a/apps/web/src/lib/types.ts
++++ b/apps/web/src/lib/types.ts
+@@ -9,7 +9,7 @@ export type {
+ } from "@respec/pixel-engine";
+ 
+ export type PetTrack = "goal" | "life";
+-export type GoalCategory = "study" | "cert" | "diet" | "meal" | "travel" | "bucket" | "custom";
++export type GoalCategory = "study" | "cert" | "diet" | "meal" | "book" | "travel" | "bucket" | "custom";
+ export type LifeCategory = "saju" | "compat" | "love" | "weather" | "custom_life";
+ export type PetCategory = GoalCategory | LifeCategory;
+ export type TimePeriod = "morning" | "day" | "sunset" | "night";
+@@ -22,6 +22,7 @@ export type UserEventType =
+   | "desktop_toggled"
+   | "proactive_message"
+   | "meal_logged"
++  | "reading_logged"
+   | "water_logged"
+   | "life_state_changed"
+   | "inbox_updated"
+diff --git a/apps/web/src/scene/DioramaEngine.ts b/apps/web/src/scene/DioramaEngine.ts
+index 1aef7d0..417fd28 100644
+--- a/apps/web/src/scene/DioramaEngine.ts
++++ b/apps/web/src/scene/DioramaEngine.ts
+@@ -145,6 +145,8 @@ function categoryOrbColor(category?: string, track?: string): string {
+       return "#ffb36b";
+     case "travel":
+       return "#52e0e8";
++    case "book":
++      return "#e0a96b";
+     case "saju":
+     case "compat":
+     case "love":
+diff --git a/apps/web/src/scene/audio/synthConfig.ts b/apps/web/src/scene/audio/synthConfig.ts
+index 1df58b5..0903b34 100644
+--- a/apps/web/src/scene/audio/synthConfig.ts
++++ b/apps/web/src/scene/audio/synthConfig.ts
+@@ -127,6 +127,7 @@ export const SPECIES_VOICE: Record<SpeciesId, VoiceProfile> = {
+   fox: { baseHz: 560, endHz: 690, wave: "triangle", syllables: 2, stepMs: 62 },
+   dragon: { baseHz: 300, endHz: 390, wave: "triangle", syllables: 3, stepMs: 74 },
+   shiba: { baseHz: 440, endHz: 560, wave: "triangle", syllables: 2, stepMs: 64 },
++  rabbit: { baseHz: 560, endHz: 640, wave: "sine", syllables: 2, stepMs: 70 },
+ };
+ 
+ export function voiceProfileFor(species: string): VoiceProfile {
+diff --git a/apps/web/src/styles/screens.css b/apps/web/src/styles/screens.css
+index 89fb980..64e36a0 100644
+--- a/apps/web/src/styles/screens.css
++++ b/apps/web/src/styles/screens.css
+@@ -563,6 +563,9 @@
+ .rs-type-card--weather .rs-type-card__text strong {
+   color: var(--weather);
+ }
++.rs-type-card--book .rs-type-card__text strong {
++  color: #a8743f;
++}
+ .rs-type-card__text > span {
+   font-size: var(--fs-15);
+   color: var(--ink-2);
+diff --git a/apps/web/prisma/schema.prisma b/apps/web/prisma/schema.prisma
+index 37f9e1d..49ae560 100644
+--- a/apps/web/prisma/schema.prisma
++++ b/apps/web/prisma/schema.prisma
+@@ -97,6 +97,8 @@ model Pet {
+   waterLogs        WaterLog[]
+   weightLogs       WeightLog[]
+   mealSignals      MealSignal[]
++  readingBooks     ReadingBook[]
++  readingLogs      ReadingLog[]
+   lifeState        PetLifeState?
+   agendas          PetAgenda[]
+   followups        PetFollowup[]
+@@ -721,3 +723,54 @@ model PetSocialPlan {
+   @@index([requesterId, startedAt])
+   @@index([helperId, startedAt])
+ }
++
++/// 독서 펫: 읽는 책 (제목·전체 쪽수·현재 쪽·목표일). 완독하면 finishedAt이 채워지고 책장에 꽂힌다.
++model ReadingBook {
++  id           Int          @id @default(autoincrement())
++  petId        Int
++  pet          Pet          @relation(fields: [petId], references: [id], onDelete: Cascade)
++  title        String
++  totalPages   Int
++  currentPage  Int          @default(0)
++  startDate    String
++  targetDate   String
++  reminderTime String       @default("21:00")
++  finishedAt   DateTime?
++  /// 완독 후 사용자가 직접 "책장에 꽂기"를 누른 시각. null이면 꽂기를 기다리는 책.
++  shelvedAt    DateTime?
++  createdAt    DateTime     @default(now())
++  logs         ReadingLog[]
++
++  @@index([petId])
++}
++
++/// 독서 펫: 하루 기록 1건 (감상 요약 / 페이지 사진 / 완료 버튼). 퀴즈는 사진 기록에 붙는다.
++model ReadingLog {
++  id           Int         @id @default(autoincrement())
++  petId        Int
++  pet          Pet         @relation(fields: [petId], references: [id], onDelete: Cascade)
++  bookId       Int
++  book         ReadingBook @relation(fields: [bookId], references: [id], onDelete: Cascade)
++  date         String
++  method       String
++  fromPage     Int
++  toPage       Int
++  summary      String      @default("")
++  summaryKey   String?
++  quote        String      @default("")
++  photoPath    String?
++  photoHash    String?
++  pageText     String      @default("")
++  verdict      String      @default("ok")
++  feedback     String      @default("")
++  source       String      @default("template")
++  taskId       Int?
++  quizJson     String?
++  quizSolved   Boolean     @default(false)
++  quizTried    Boolean     @default(false)
++  createdAt    DateTime    @default(now())
++
++  @@index([petId, date])
++  @@index([petId, photoHash])
++  @@index([petId, summaryKey])
++}
+diff --git a/reading-work/apps/web/tests/lib/reading-pet.test.ts b/apps/web/tests/lib/reading-pet.test.ts
+new file mode 100644
+index 0000000..65fd8e9
+--- /dev/null
++++ b/apps/web/tests/lib/reading-pet.test.ts
+@@ -0,0 +1,66 @@
++import { describe, expect, it } from "vitest";
++import {
++  dailyPlan,
++  difficultyFor,
++  guessPageNumber,
++  progressPercent,
++  quizFromText,
++  ruleCheckSummary,
++  summaryKey,
++} from "@/lib/reading/model";
++
++describe("reading pet model", () => {
++  it("splits remaining pages over the days left, today included", () => {
++    const p = dailyPlan({ totalPages: 160, currentPage: 40, targetDate: "2026-12-13" }, "2026-12-08");
++    expect(p.daysLeft).toBe(6);
++    expect(p.pagesPerDay).toBe(20);
++    expect(p.fromPage).toBe(41);
++    expect(p.toPage).toBe(60);
++    expect(p.difficulty).toBe("normal");
++    expect(p.points).toBe(15);
++  });
++
++  it("puts everything on today when the target date passed", () => {
++    const p = dailyPlan({ totalPages: 100, currentPage: 90, targetDate: "2026-12-01" }, "2026-12-08");
++    expect(p.overdue).toBe(true);
++    expect(p.pagesPerDay).toBe(10);
++  });
++
++  it("maps pages per day to difficulty", () => {
++    expect(difficultyFor(10)).toBe("easy");
++    expect(difficultyFor(30)).toBe("normal");
++    expect(difficultyFor(50)).toBe("hard");
++  });
++
++  it("rejects lazy summaries before the LLM", () => {
++    expect(ruleCheckSummary("재밌었다", "어린 왕자").ok).toBe(false);
++    expect(ruleCheckSummary("좋아 좋아 좋아 좋아 좋아 좋아 좋아 좋아", "어린 왕자").ok).toBe(false);
++    expect(
++      ruleCheckSummary("어린 왕자가 여우를 만나 길들인다는 게 무슨 뜻인지 배웠다. 여우는 관계를 맺는 데 시간이 필요하다고 했다.", "어린 왕자").ok
++    ).toBe(true);
++  });
++
++  it("treats spacing and punctuation changes as the same summary", () => {
++    expect(summaryKey("여우를 만났다. 길들였다!")).toBe(summaryKey("여우를 만났다 길들였다"));
++  });
++
++  it("builds a blank quiz whose answer is in the page text", () => {
++    const text = "여우는 어린 왕자에게 비밀을 알려 주었다. 마음으로 보아야 잘 보인다는 것이었다. 가장 중요한 것은 눈에 보이지 않는다고 여우는 말했다.";
++    const q = quizFromText(text);
++    expect(q).not.toBeNull();
++    expect(q!.choices).toHaveLength(3);
++    expect(new Set(q!.choices).size).toBe(3);
++    expect(q!.source && text.includes(q!.choices[q!.answerIndex])).toBe(true);
++    expect(q!.question).toContain("＿＿");
++  });
++
++  it("finds page numbers in OCR text", () => {
++    expect(guessPageNumber("... 끝났다.\n132", 300)).toBe(132);
++    expect(guessPageNumber("p.45 본문", 300)).toBe(45);
++    expect(guessPageNumber("999쪽", 300)).toBe(null);
++  });
++
++  it("reports progress percent", () => {
++    expect(progressPercent({ totalPages: 200, currentPage: 50 })).toBe(25);
++  });
++});
+diff --git a/packages/pixel-engine/src/compositor.ts b/packages/pixel-engine/src/compositor.ts
+index 6bb136d..8e2b0bf 100644
+--- a/packages/pixel-engine/src/compositor.ts
++++ b/packages/pixel-engine/src/compositor.ts
+@@ -78,7 +78,8 @@ export function composePetFrame(
+   const shoulderGear = wearables.back && (view === "side" || (view === "front" &&
+     (wearables.back === "back_backpack" || wearables.back === "back_charm"))) ? new PixelGrid() : null;
+ 
+-  drawAuraWingTrait(backTarget, genome.traits.auraWing, anchors, palette, 0, 0, view);
++  const raster = anchors.raster === true;
++  if (!raster) drawAuraWingTrait(backTarget, genome.traits.auraWing, anchors, palette, 0, 0, view);
+   drawBackWearable(
+     shoulderGear ?? capeUnderTailLayer ?? backTarget,
+     wearables.back,
+@@ -88,7 +89,7 @@ export function composePetFrame(
+     view,
+     palette.outline
+   );
+-  drawTailBackTrait(
++  if (!raster) drawTailBackTrait(
+     backTarget,
+     genome.traits.tailBack,
+     anchors,
+@@ -100,7 +101,7 @@ export function composePetFrame(
+ 
+   // Outline each anatomical depth layer cleanly
+   layers.behindBody.applyOutline(palette.outline);
+-  layers.torso.applyOutline(palette.outline);
++  if (!raster) layers.torso.applyOutline(palette.outline);
+   shoulderGear?.applyOutline(palette.outline);
+   layers.head.applyOutline(palette.outline);
+   layers.frontOver.applyOutline(palette.outline);
+diff --git a/packages/pixel-engine/src/palettes.ts b/packages/pixel-engine/src/palettes.ts
+index d29d298..71462c9 100644
+--- a/packages/pixel-engine/src/palettes.ts
++++ b/packages/pixel-engine/src/palettes.ts
+@@ -216,6 +216,21 @@ const SPECIES_DEFAULT_RAMPS: Record<SpeciesId, CoatRamp> = {
+     eyeMain: hex("#3d2c2c"),
+     nose: hex("#f6bd6a"),
+   },
++  // Reading pet rabbit: drawn from a raster sprite (rabbitRaster.ts); this ramp only tints shared parts.
++  rabbit: {
++    bodyLight: hex("#ffffff"),
++    bodyMain: hex("#f4f0f8"),
++    bodyShadow: hex("#dcd3e6"),
++    bodyDeep: hex("#c2b6d2"),
++    accentLight: hex("#7fc4ad"),
++    accentMain: hex("#4f9f88"),
++    accentShadow: hex("#2f6f5e"),
++    trimLight: hex("#ffd6e0"),
++    trimMain: hex("#f6b6c8"),
++    trimShadow: hex("#e290a8"),
++    eyeMain: hex("#3d2c3c"),
++    nose: hex("#f6a6b8"),
++  },
+   dragon: {
+     bodyLight: hex("#d8f5e5"),
+     bodyMain: hex("#b2e5cb"),
+@@ -276,6 +291,7 @@ const SPECIES_OUTLINE: Record<SpeciesId, Rgba> = {
+   dragon: hex("#4a7466"),
+   shiba: hex("#7a4c35"),
+   spirit: hex("#55709a"),
++  rabbit: hex("#5e4a6b"),
+ };
+ 
+ /** Pulls a saturated override colour toward a warm cream so named coats match the pastel set. */
+diff --git a/reading-work/packages/pixel-engine/src/rabbitRaster.ts b/packages/pixel-engine/src/rabbitRaster.ts
+new file mode 100644
+index 0000000..09446dc
+--- /dev/null
++++ b/packages/pixel-engine/src/rabbitRaster.ts
+@@ -0,0 +1,393 @@
++/**
++ * 독서 펫 토끼 (안경 쓰고 책을 안은 토끼) — 팀 기획 문서 "독서 펫 기능"의 도트 스프라이트를 그대로 옮긴 래스터 데이터.
++ * 다른 종처럼 절차적으로 그리지 않고, 1픽셀 = 1칸으로 64×64 격자에 찍는다. 외곽선이 이미 들어 있다.
++ * 행 문자열: "." = 투명, 나머지 글자는 RABBIT_PALETTE 의 색.
++ */
++export const RABBIT_PALETTE: Record<string, string> = {
++  "A": "#6e5678",
++  "B": "#f6f2f8",
++  "C": "#ded4e8",
++  "D": "#f7b6c4",
++  "E": "#ffffff",
++  "F": "#4a3a54",
++  "G": "#eaf2fa",
++  "H": "#3a2c3c",
++  "I": "#f7a6b2",
++  "J": "#3c6260",
++  "K": "#fcf4e2",
++  "L": "#6cb2a8",
++  "M": "#f2c866",
++  "N": "#4e8c84",
++  "O": "#e86c70",
++  "P": "#f6cc5c",
++  "Q": "#8cb0e8",
++  "R": "#ccc0da",
++};
++
++export type RabbitPose = "form1" | "form2" | "form3" | "happy" | "talk" | "sleep" | "side" | "back";
++
++export const RABBIT_SPRITES: Record<RabbitPose, readonly string[]> = {
++  form1: [
++    ".....AA........AA.....",
++    "....ABCA......ABCA....",
++    "....ABCA......ABCA....",
++    "....ABCA......ABCA....",
++    "....ABDCA....ABDCA....",
++    "....ADDCA....ABDDA....",
++    "....ADDCA....ABDDA....",
++    "....ADDDA....ADDDA....",
++    "....ADDDA....ADDDA....",
++    "....ABDDA....ADDCA....",
++    "....ABAAAAAAAAAACA....",
++    "....AABEEEBBBBBCAA....",
++    "...ABEEEBBBBBBBBCCA...",
++    "..ABEEBBBBBBBBBBBCCA..",
++    ".ABEEBBBBBBBBBBBBBCCA.",
++    ".AEEBFFBBBBBBBBFFBCCA.",
++    "ABEFFGGFFBBBBFFGGFFCCA",
++    "ABBFGGGEFFFFFFGGGEFCCA",
++    "ABBFGHHGFBBBBFGHHGFCCA",
++    "ABBFGHHGFBBBBFGHHGFCCA",
++    ".ABFFGGFFBBBBFFGGFFCA.",
++    ".AIIBFFBBBIIBBBFFBCII.",
++    "..ABBBBBBHBBHBBBBCCA..",
++    "...AABBBBBHHBBBCCAA...",
++    "....AAJJJJJJJJJAAA....",
++    "....AAAKKKKKKKAAAA....",
++    "...ABBCALLLLLABBCA....",
++    "...ABBCALLLLLABBCA....",
++    "...ABBCALLMLLABBCA....",
++    "...ABCCALLLLLABCCA....",
++    "....AAANLLNNNNAAAA....",
++    "....AAJJJJJJJJJCAA....",
++    "...ABBAABBCCCCAABCA...",
++    "....ABCCAAAAAABCCA....",
++    ".....AAAA....AAAA.....",
++  ],
++  form2: [
++    "......A.................",
++    ".....ACA..........AAA...",
++    "....ABCA.........ABCA...",
++    "....AEBCA.......ABBCA...",
++    "....AEDCA.......ABBCA...",
++    "....AEDCA......ABBDCA...",
++    "....AEDDCA.....ABDDCA...",
++    "....ABDDCA....ABBDDA....",
++    "....ABDDCA....ABDDDA....",
++    "....ABDDCA....ABDDCA....",
++    "....ABDDCA...ABDDDA.....",
++    ".....ADDCA...ABDDCA.....",
++    ".....ADDCAAAAAADDA......",
++    ".....AAAABEBBBBAAA......",
++    "....AABEEEEBBBBBBCAA....",
++    "...ABEEEBBBBBBBBBBCCA...",
++    "..ABEEBBBBBBBBBBBBBCCA..",
++    ".ABEEBBBBBBBBBBBBBBBCCA.",
++    ".AEEBBBBBBBBBBBBBBBBCCA.",
++    "ABEBBBFFBBBBBBBBFFBBBCCA",
++    "ABBBFFGGFFBBBBFFGGFFBCCA",
++    "ABBBFGGGEFFFFFFGGGEFBCCA",
++    "ABBBFGHHGFBBBBFGHHGFBCCA",
++    "ABBBFGHHGFBBBBFGHHGFBCCA",
++    ".ABBFFGGFFBBBBFFGGFFCCA.",
++    ".ABIIBFFBBBIIBBBFFBBIIA.",
++    "..ABBBBBBBHBBHBBBBBCCA..",
++    "...ABBBBBBBHHBBBBBCCA...",
++    "....AAJJJJJJJJJJJCAA....",
++    ".....AJKKKKKKKKKJAA.....",
++    "....AAANLLLLLLNNAAAA....",
++    "...ABBCALLLLLLNABBCA....",
++    "...ABBCALLLMLLNABBCA....",
++    "...ABCCALLMMMLNABCCA....",
++    "....AAANLLLMLLNNAAAA....",
++    "....ABJNLLLNNNNNJCCA....",
++    ".....AJJJJJJJJJJJCA.....",
++    ".....AABBBBBBBOCCAA.....",
++    "....ABBABBBCCCOCABCA....",
++    "....ABBCAAAAAAOACCCA....",
++    ".....AAAAA...OAOAAA.....",
++  ],
++  form3: [
++    "......AA..................",
++    ".....ABCA..........AAA....",
++    ".....ABCA.........ABBCA...",
++    "....ABBBCA........ABBCA...",
++    "....AEBDCA.......ABBDCA...",
++    "....AEDDCA......ABBDDCA...",
++    "....AEDDCA......ABBDDA....",
++    "....AEDDBCA.....ABDDCA....",
++    "....ABDDDCA....ABBDDCA....",
++    "....ABDDDCA....ABDDDCA....",
++    ".....ABDDCA....ABDDCA.....",
++    ".....ABDDCA...ABBDDCA.....",
++    ".....ABDDCA...ABDDDA......",
++    ".....ABDDCA...ABDDCA......",
++    "......AAAAAAAAAAAAA.......",
++    ".....AABEEEEBBBBBBCAA.....",
++    "....ABEEEBBBBBBBBBBCCA....",
++    "...ABEEBBBBBBBBBBBBBCCA...",
++    "..ABEEBBBBBBBBBBBBBBBCCA..",
++    ".ABEEBBBBBBBBBBBBBBBBBCCA.",
++    ".AEEBBBBBBBBBBBBBBBBBBCCA.",
++    "ABEBBBBFFBBBBBBBBFFBBBBCCA",
++    "ABBBBFFGGFFBBBBFFGGFFBBCCA",
++    "ABBBBFGGGEFFFFFFGGGEFBBCCA",
++    "ABBBBFGHHGFBBBBFGHHGFBBCCA",
++    "ABBBBFGHHGFBBBBFGHHGFBBCCA",
++    ".ABBBFFGGFFBBBBFFGGFFBCCA.",
++    ".ABBIIBFFBBBIIBBBFFBBIICA.",
++    "..ABBBBBBBBHBBHBBBBBBCCA..",
++    "...ABBBBBBBBHHBBBBBBCCA...",
++    "....ABBBBBBBBBBBBBCCCA....",
++    ".....AAJJJJJJJJJJJJAA.....",
++    ".....ABJKKKKKKKKKKJCA.....",
++    ".....AAAMLLLLLLLNMAAA.....",
++    "....ABBCALLLLLLLNABBCA....",
++    "....ABBCALLLLMLLNABBCA....",
++    "....ABBCALLLMMMLNABBCA....",
++    "....ABCCALLLLMLLNABCCA....",
++    ".....AAANLLLLLLLNNAAA.....",
++    ".....ABJMLLLNNNNNMJCA.....",
++    "......AJJJJJJJJJJJJA......",
++    ".....AABBBBBBBBBOCCAA.....",
++    ".....ABAABBBCCCCOAACA.....",
++    ".....ABCCAAAAAAAOCCCA.....",
++    "......AAAA.....OAOAA......",
++  ],
++  happy: [
++    "................................P...",
++    "....................................",
++    ".P..................................",
++    "PPP.................................",
++    ".P................................Q.",
++    ".................................QQQ",
++    "............A.....................Q.",
++    "...........ACA..........AAA.........",
++    "..........ABCA.........ABCA.........",
++    "....Q.....AEBCA.......ABBCA.........",
++    "..........AEDCA.......ABBCA.........",
++    "..........AEDCA......ABBDCA.........",
++    "..........AEDDCA.....ABDDCA.........",
++    "..........ABDDCA....ABBDDA..........",
++    "..........ABDDCA....ABDDDA..........",
++    "..........ABDDCA....ABDDCA..........",
++    "..........ABDDCA...ABDDDA...........",
++    "...........ADDCA...ABDDCA...........",
++    "...........ADDCAAAAAADDA............",
++    "...........AAAABEBBBBAAA............",
++    "..........AABEEEEBBBBBBCAA..........",
++    ".........ABEEEBBBBBBBBBBCCA.........",
++    "........ABEEBBBBBBBBBBBBBCCA........",
++    ".......ABEEBBBBBBBBBBBBBBBCCA.......",
++    ".......AEEBBBBBBBBBBBBBBBBCCA.......",
++    "......ABEBBBFFBBBBBBBBFFBBBCCA......",
++    "......ABBBFFGGFFBBBBFFGGFFBCCA......",
++    "......ABBBFGGGEFFFFFFGGGEFBCCA......",
++    "......ABBBFGHHGFBBBBFGHHGFBCCA......",
++    "......ABBBFHGGHFBBBBFHGGHFBCCA......",
++    ".......ABBFFGGFFBBBBFFGGFFCCA.......",
++    ".......ABIIBFFBBBIIBBBFFBBIIA.......",
++    "........ABBBBBBBHIIHBBBBBCCA........",
++    ".........ABBBBBBBHHBBBBBCCA.........",
++    "..........AAJJJJJJJJJJJCAA..........",
++    "...........AJKKKKKKKKKJAA...........",
++    "..........AAANLLLLLLNNAAAA..........",
++    ".........ABBCALLLLLLNABBCA..........",
++    ".........ABBCALLLMLLNABBCA..........",
++    ".........ABCCALLMMMLNABCCA..........",
++    "..........AAANLLLMLLNNAAAA..........",
++    "..........ABJNLLLNNNNNJCCA..........",
++    "...........AJJJJJJJJJJJCA...........",
++    "...........AABBBBBBBOCCAA...........",
++    "..........ABBABBBCCCOCABCA..........",
++    "..........ABBCAAAAAAOACCCA..........",
++    "...........AAAAA...OAOAAA...........",
++  ],
++  talk: [
++    "......A.................",
++    ".....ACA..........AAA...",
++    "....ABCA.........ABCA...",
++    "....AEBCA.......ABBCA...",
++    "....AEDCA.......ABBCA...",
++    "....AEDCA......ABBDCA...",
++    "....AEDDCA.....ABDDCA...",
++    "....ABDDCA....ABBDDA....",
++    "....ABDDCA....ABDDDA....",
++    "....ABDDCA....ABDDCA....",
++    "....ABDDCA...ABDDDA.....",
++    ".....ADDCA...ABDDCA.....",
++    ".....ADDCAAAAAADDA......",
++    ".....AAAABEBBBBAAA......",
++    "....AABEEEEBBBBBBCAA....",
++    "...ABEEEBBBBBBBBBBCCA...",
++    "..ABEEBBBBBBBBBBBBBCCA..",
++    ".ABEEBBBBBBBBBBBBBBBCCA.",
++    ".AEEBBBBBBBBBBBBBBBBCCA.",
++    "ABEBBBFFBBBBBBBBFFBBBCCA",
++    "ABBBFFGGFFBBBBFFGGFFBCCA",
++    "ABBBFGGGEFFFFFFGGGEFBCCA",
++    "ABBBFGHHGFBBBBFGHHGFBCCA",
++    "ABBBFGHHGFBBBBFGHHGFBCCA",
++    ".ABBFFGGFFBBBBFFGGFFCCA.",
++    ".ABIIBFFBBBIIBBBFFBBIIA.",
++    "..ABBBBBBBHHHHBBBBBCCA..",
++    "...ABBBBBBHIIHBBBBCCA...",
++    "....AAJJJJJJJJJJJCAA....",
++    ".....AJKKKKKKKKKJAA.....",
++    "....AAANLLLLLLNNAAAA....",
++    "...ABBCALLLLLLNABBCA....",
++    "...ABBCALLLMLLNABBCA....",
++    "...ABCCALLMMMLNABCCA....",
++    "....AAANLLLMLLNNAAAA....",
++    "....ABJNLLLNNNNNJCCA....",
++    ".....AJJJJJJJJJJJCA.....",
++    ".....AABBBBBBBOCCAA.....",
++    "....ABBABBBCCCOCABCA....",
++    "....ABBCAAAAAAOACCCA....",
++    ".....AAAAA...OAOAAA.....",
++  ],
++  sleep: [
++    "............................QQQ",
++    ".............................Q.",
++    "............................QQQ",
++    "...............................",
++    ".......................QQQQ....",
++    ".........................Q.....",
++    "........................Q......",
++    "......A................QQQQ....",
++    ".....ACA..........AAA..........",
++    "....ABCA.........ABCA..........",
++    "....AEBCA.......ABBCA..........",
++    "....AEDCA.......ABBCA..........",
++    "....AEDCA......ABBDCA..........",
++    "....AEDDCA.....ABDDCA..........",
++    "....ABDDCA....ABBDDA...........",
++    "....ABDDCA....ABDDDA...........",
++    "....ABDDCA....ABDDCA...........",
++    "....ABDDCA...ABDDDA............",
++    ".....ADDCA...ABDDCA............",
++    ".....ADDCAAAAAADDA.............",
++    ".....AAAABEBBBBAAA.............",
++    "....AABEEEEBBBBBBCAA...........",
++    "...ABEEEBBBBBBBBBBCCA..........",
++    "..ABEEBBBBBBBBBBBBBCCA.........",
++    ".ABEEBBBBBBBBBBBBBBBCCA........",
++    ".AEEBBBBBBBBBBBBBBBBCCA........",
++    "ABEBBBFFBBBBBBBBFFBBBCCA.......",
++    "ABBBFFGGFFBBBBFFGGFFBCCA.......",
++    "ABBBFGGGEFFFFFFGGGEFBCCA.......",
++    "ABBBFHGGHFBBBBFHGGHFBCCA.......",
++    "ABBBFGHHGFBBBBFGHHGFBCCA.......",
++    ".ABBFFGGFFBBBBFFGGFFCCA........",
++    ".ABIIBFFBBBIIBBBFFBBIIA........",
++    "..ABBBBBBBHBBHBBBBBCCA.........",
++    "...ABBBBBBBHHBBBBBCCA..........",
++    "....AABBBBBBBBCCCCAA...........",
++    ".....AJJJJJJJJJJJAA............",
++    "....ABJKKKKKKKKKJCCA...........",
++    "....AAANLLLLLLNNAAAA...........",
++    "...ABBCALLLLLLNABBCA...........",
++    "...ABBCALLLMLLNABBCA...........",
++    "...ABCCALLMMMLNABCCA...........",
++    "....AAANLLLMLLNNAAAA...........",
++    ".....AJNLLLNNNNNJCA............",
++    ".....AJJJJJJJJJJJAA............",
++    "....ABBABBBCCCOCABCA...........",
++    "....ABBCAAAAAAOACCCA...........",
++    ".....AAAAA....OAAAA............",
++    ".............O.O...............",
++  ],
++  side: [
++    ".........AAA.............",
++    "......A..AEA.............",
++    ".....ARA.AECA............",
++    ".....ACRABEBCA...........",
++    ".....ACRAEDDCA...........",
++    ".....ACCRADDCA...........",
++    ".....ACCCABDDCA..........",
++    ".....ACCCABDDCA..........",
++    ".....ACCCABDDCA..........",
++    "......ACCABDDCA..........",
++    "......ACCCADDDA..........",
++    "......ACCCABDDCA.........",
++    ".......ACCACDDCA.........",
++    "........AAAABDAAA........",
++    ".......AABEEADABCAA......",
++    ".....AABEEEBAAABBBCAA....",
++    "....ABEEEBBBBBBBBBBCCA...",
++    "...ABEEBBBBBBBBBBBBBCCA..",
++    "...AEEBBBBBBBBBBBBBBCCA..",
++    "..ABEBBBBBBBBBBBBFFFBCCA.",
++    "..AEEBBBBBBBBBBBFGGGFCCA.",
++    "..ABBBBBBBBFFFFFGGGEGFCA.",
++    "..ABBBBBBBBBBBBFGGEHGFCCA",
++    "..ABBBBBBBBBBBBFGGHHGFCCA",
++    "..ABBBBBBBBBBBBBFGGGFBCCI",
++    "...ABBBBBBBBBBBBBFFFBBCCI",
++    "...ABBBBBBBBBBBBBBBIIBCHA",
++    "....ABBBBBBBBBBBBBBCCCHA.",
++    ".....AABBBBBBBBBBCCAAAA..",
++    ".......AABBBBCCCCAA......",
++    ".......AAAAAAAAAA........",
++    "......ABEEBBBCCAJJJJ.....",
++    ".....ABEEBBBBBCCJLKJ.....",
++    "....ABEEBBBBBBAAALKJ.....",
++    "....AEEBBBBBBABBCAKJ.....",
++    "....AEBBBBBBBABBCAKJ.....",
++    ".AAABBBBBBBBBABCCAKJ.....",
++    "ABBABBBBBBBBBBAAALKJ.....",
++    "ABBCABBBBBBBBBBCJLKJ.....",
++    "ABBCABBBBBBBBBBCJNKJ.....",
++    "ABCCABBBBBBBBBBCJJJJ.....",
++    ".AAA.ABBBBBBBBCCAO.......",
++    "......ABBBBBBCCA.O.......",
++    ".......AABCCCAA..O.......",
++    "......AAAAAAAAAAA........",
++    ".....ACCCCRABBBBCA.......",
++    ".....ACCRRRABBCCCA.......",
++    "......AAAAA.AAAAA........",
++  ],
++  back: [
++    ".................A......",
++    "...AAA..........ACA.....",
++    "...AEEA.........ABCA....",
++    "...AEBCA.......ABBCA....",
++    "...AEBCA.......ABBCA....",
++    "...AEBBCA......ABBCA....",
++    "...AEBBCA.....ABBBCA....",
++    "....ABBBCA....ABBBCA....",
++    "....ABBBCA....ABBBCA....",
++    "....ABBBCA....ABBBCA....",
++    ".....ABBBCA...ABBBCA....",
++    ".....ABBBCA...ABBCA.....",
++    "......ABBAAAAAABBCA.....",
++    "......AAABEBBBBAAAA.....",
++    "....AABEEEEBBBBBBCAA....",
++    "...ABEEEBBBBBBBBBBCCA...",
++    "..ABEEBBBBBBBBBBBBBCCA..",
++    ".ABEEBBBBBBBBBBBBBBBCCA.",
++    ".AEEBBBBBBBBBBBBBBBBCCA.",
++    "ABEBBBBBBBBBBBBBBBBBBCCA",
++    "ABBBBBBBBBBBBBBBBBBBBCCA",
++    "FFBBBBBBBBBBBBBBBBBBBCFF",
++    "ABBBBBBBBBBBBBBBBBBBBCCA",
++    "ABBBBBBBBBBBBBBBBBBBBCCA",
++    ".ABBBBBBBBBBBBBBBBBBCCA.",
++    ".ABBBBBBBBBBBBBBBBBBCCA.",
++    "..ABBBBBBBBBBBBBBBBCCA..",
++    "...ABBBBBBBBBBBBBBCCA...",
++    "....AABBBBBBBBCCCCAA....",
++    ".....AAAAABCCCAAAAA.....",
++    "...AABEBBBAAAABBBCCAA...",
++    "..ABCABBBBBAABBBBCABCA..",
++    "..ABCABBBAAEEAABBCABCA..",
++    "..ACCABBBAEEEBABBCACCA..",
++    "...AABBBAEEEEEBABCCAA...",
++    "....ABBBBAEEEBABBCCA....",
++    ".....ABBBAEBBBABCCA.....",
++    ".....AABBBAAAABCCAA.....",
++    "....ABBABBBCCCCCABCA....",
++    "....ABBCAAAAAAAACCCA....",
++    ".....AAAAA....AAAAA.....",
++  ],
++};
+diff --git a/packages/pixel-engine/src/speciesSprites.ts b/packages/pixel-engine/src/speciesSprites.ts
+index b6d3830..f1dc5aa 100644
+--- a/packages/pixel-engine/src/speciesSprites.ts
++++ b/packages/pixel-engine/src/speciesSprites.ts
+@@ -7,6 +7,7 @@ import {
+   type ShadeRamp,
+ } from "./primitives";
+ import type { FacingView, FormStage, SpeciesId } from "./types";
++import { RABBIT_PALETTE, RABBIT_SPRITES, type RabbitPose } from "./rabbitRaster";
+ 
+ /*
+  * re:spec pet sprites — v4 "2-head chibi"
+@@ -42,6 +43,8 @@ export interface DirectionalAnchors {
+   hovering?: boolean;
+   /** species drew its own face; the shared face pass in parts.ts is skipped */
+   customFace?: boolean;
++  /** finished raster sprite (outline included): the compositor skips outlines and body traits */
++  raster?: boolean;
+ }
+ 
+ export interface FrameMotion {
+@@ -1241,6 +1244,59 @@ function drawShiba(ctx: DrawCtx): DirectionalAnchors {
+   }, facePalette(ctx));
+ }
+ 
++// 15. RABBIT (독서 토끼): raster sprite from the team's reading-pet design doc, not procedural.
++const RABBIT_RGBA: Record<string, Rgba> = Object.fromEntries(
++  Object.entries(RABBIT_PALETTE).map(([k, h]) => [k, [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16), 255] as Rgba])
++);
++
++export function rabbitPose(view: FacingView, formStage: FormStage, motion: FrameMotion): RabbitPose {
++  if (view === "back") return "back";
++  if (view === "side") return "side";
++  if (motion.eyeMode === "rest") return "sleep";
++  if (motion.eyeMode === "happy" || motion.extraSparkle > 0) return "happy";
++  if (motion.mouthMode === "open") return "talk";
++  return formStage === 1 ? "form1" : formStage === 3 ? "form3" : "form2";
++}
++
++function drawRabbit(ctx: DrawCtx): DirectionalAnchors {
++  const pose = rabbitPose(ctx.view, ctx.formStage, ctx.motion);
++  const rows = RABBIT_SPRITES[pose];
++  const h = rows.length;
++  const w = rows[0].length;
++  const footY = 58 + ctx.motion.bodyDy;
++  const x0 = Math.round(32 - w / 2 + ctx.motion.bodyDx);
++  const y0 = Math.round(footY - h + 1);
++  for (let y = 0; y < h; y++) {
++    const row = rows[y];
++    for (let x = 0; x < w; x++) {
++      const c = row[x];
++      if (c !== ".") ctx.torso.setPixel(x0 + x, y0 + y, RABBIT_RGBA[c]);
++    }
++  }
++  // Face sits about 60% down the sprite (below the long ears); anchors place wearables.
++  const headX = 32 + ctx.motion.bodyDx;
++  const eyeY = y0 + Math.round(h * 0.6);
++  return {
++    headX,
++    headTopY: y0 + Math.round(h * 0.38),
++    eyeY,
++    leftEyeX: headX - 4,
++    rightEyeX: headX + 4,
++    sideEyeX: headX + 3,
++    sideEyeY: eyeY,
++    mouthX: headX,
++    mouthY: eyeY + 3,
++    cheekY: eyeY + 2,
++    shoulderY: eyeY + 6,
++    backX: headX,
++    backY: eyeY + 10,
++    tailX: headX - 8,
++    tailY: footY - 4,
++    customFace: true,
++    raster: true,
++  };
++}
++
+ export function drawSpeciesLayers(
+   species: SpeciesId,
+   formStage: FormStage,
+@@ -1269,6 +1325,7 @@ export function drawSpeciesLayers(
+     owl: drawOwl,
+     dragon: drawDragon,
+     shiba: drawShiba,
++    rabbit: drawRabbit,
+   };
+   const anchors = draw[species](ctx);
+   return { behindBody, torso, head, frontOver, anchors };
+diff --git a/packages/pixel-engine/src/types.ts b/packages/pixel-engine/src/types.ts
+index ecb9d7f..7241f2d 100644
+--- a/packages/pixel-engine/src/types.ts
++++ b/packages/pixel-engine/src/types.ts
+@@ -12,7 +12,8 @@ export type SpeciesId =
+   | "spirit"
+   | "owl"
+   | "dragon"
+-  | "shiba";
++  | "shiba"
++  | "rabbit";
+ export type FormStage = 1 | 2 | 3;
+ export type Rarity = "common" | "rare" | "epic" | "shiny";
+ export type AnimState = "idle" | "walk" | "talk" | "happy" | "rest";
